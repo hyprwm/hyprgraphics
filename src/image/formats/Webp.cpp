@@ -1,10 +1,17 @@
 #include "Webp.hpp"
+#include "../../helpers/Memory.hpp"
 
 #include <cstddef>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <webp/decode.h>
+#include <webp/encode.h>
 #include <vector>
+#include <hyprutils/utils/ScopeGuard.hpp>
+
+using namespace Hyprgraphics;
+using namespace Hyprutils::Utils;
 
 std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(const std::string& path) {
 
@@ -63,4 +70,73 @@ std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(const s
     WebPFreeDecBuffer(&config.output);
 
     return cairoSurface;
+}
+
+static int writeWebP(const uint8_t* data, size_t size, const WebPPicture* picture) {
+    return (*sc<const EncodeSink*>(picture->custom_ptr))({data, size});
+}
+
+// whether the pixels are already laid out as WebP's straight ARGB
+static bool isNativeARGB(const SPixelView& view) {
+    if (view.order != CHANNEL_ORDER_BGR)
+        return false;
+
+    for (size_t y = 0; y < view.height; ++y) {
+        const uint8_t* row = view.at(0, y);
+
+        for (size_t x = 0; x < view.width; ++x) {
+            if (row[(x * BYTES_PER_PIXEL) + 3] != 0xFF)
+                return false;
+        }
+    }
+
+    return true;
+}
+
+std::expected<void, std::string> WEBP::encode(const SPixelView& view, const SImageEncodeOptions& options, const EncodeSink& sink) {
+    if (view.width > WEBP_MAX_DIMENSION || view.height > WEBP_MAX_DIMENSION)
+        return std::unexpected("saving webp: image is too large");
+
+    WebPConfig  config;
+    WebPPicture picture;
+
+    if (!WebPConfigInit(&config) || !WebPPictureInit(&picture))
+        return std::unexpected("saving webp: couldn't init libwebp");
+
+    if (options.lossless) {
+        if (!WebPConfigLosslessPreset(&config, 6))
+            return std::unexpected("saving webp: couldn't init libwebp");
+    } else
+        config.quality = options.quality;
+
+    config.thread_level = 1;
+    config.exact        = 1; // otherwise libwebp may modify our pixels
+
+    if (!WebPValidateConfig(&config))
+        return std::unexpected("saving webp: invalid options");
+
+    CScopeGuard x([&picture] { WebPPictureFree(&picture); });
+
+    picture.use_argb   = 1;
+    picture.width      = view.width;
+    picture.height     = view.height;
+    picture.writer     = writeWebP;
+    picture.custom_ptr = cc<EncodeSink*>(&sink);
+
+    if (isNativeARGB(view)) {
+        picture.argb        = rc<uint32_t*>(cc<uint8_t*>(view.data));
+        picture.argb_stride = view.stride / BYTES_PER_PIXEL;
+    } else {
+        if (!WebPPictureAlloc(&picture))
+            return std::unexpected("saving webp: out of memory");
+
+        for (size_t y = 0; y < view.height; ++y) {
+            unpackPixels(view, 0, y, {rc<uint8_t*>(picture.argb + (y * picture.argb_stride)), view.width * BYTES_PER_PIXEL}, 4, CHANNEL_ORDER_BGR);
+        }
+    }
+
+    if (!WebPEncode(&config, &picture))
+        return std::unexpected(std::format("saving webp: failed to encode (error {})", sc<int>(picture.error_code)));
+
+    return {};
 }

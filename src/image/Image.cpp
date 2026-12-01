@@ -59,6 +59,17 @@ static std::expected<EncodeFn, std::string> encoderFor(eImageFormat format) {
         case IMAGE_FORMAT_PNG: return PNG::encode;
         case IMAGE_FORMAT_JPEG: return JPEG::encode;
         case IMAGE_FORMAT_BMP: return BMP::encode;
+        case IMAGE_FORMAT_WEBP: return WEBP::encode;
+#ifdef JXL_FOUND
+        case IMAGE_FORMAT_JXL: return JXL::encode;
+#else
+        case IMAGE_FORMAT_JXL: return std::unexpected("hyprgraphics compiled without JXL support");
+#endif
+#ifdef HEIF_FOUND
+        case IMAGE_FORMAT_AVIF: return AVIF::encode;
+#else
+        case IMAGE_FORMAT_AVIF: return std::unexpected("hyprgraphics compiled without HEIF support");
+#endif
         default: return std::unexpected("saving is not supported for this format");
     }
 }
