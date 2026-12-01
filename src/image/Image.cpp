@@ -1,5 +1,7 @@
 #include <hyprgraphics/image/Image.hpp>
+#include "../helpers/Memory.hpp"
 #include "utils/Format.hpp"
+#include "utils/Pixels.hpp"
 #include "formats/Bmp.hpp"
 #include "formats/Jpeg.hpp"
 #ifdef JXL_FOUND
@@ -12,11 +14,23 @@
 #include "formats/Png.hpp"
 #include "formats/Svg.hpp"
 #include <magic.h>
+#include <bit>
+#include <climits>
 #include <format>
 
 using namespace Hyprgraphics;
-using namespace Hyprutils::Memory;
 using namespace Hyprutils::Math;
+
+static SPixelView viewOf(const SPixelBuffer& buffer) {
+    return {
+        .data     = buffer.data.data(),
+        .width    = sc<size_t>(buffer.size.x),
+        .height   = sc<size_t>(buffer.size.y),
+        .stride   = buffer.stride,
+        .order    = pixelFormatOrder(buffer.format),
+        .hasAlpha = pixelFormatHasAlpha(buffer.format),
+    };
+}
 
 Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format, const Vector2D& size) {
 
@@ -96,8 +110,76 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size) : fi
         return;
     }
 
+    imageHasAlpha = FORMAT != IMAGE_FORMAT_JPEG && FORMAT != IMAGE_FORMAT_BMP;
     loadSuccess   = true;
     pCairoSurface = makeShared<CCairoSurface>(CAIROSURFACE.value());
+}
+
+Hyprgraphics::CImage::CImage(const SPixelBuffer& buffer) {
+    loadPixels(buffer);
+}
+
+Hyprgraphics::CImage::CImage(std::vector<uint8_t>&& data, const Vector2D& size, ePixelFormat format, size_t stride) : m_ownedPixels(std::move(data)) {
+    loadPixels({.data = m_ownedPixels, .size = size, .stride = stride, .format = format});
+
+    if (!pCairoSurface)
+        return;
+
+    // the surface can outlive us, so it has to own the pixels.
+    static cairo_user_data_key_t key;
+    auto*                        owned = new std::vector<uint8_t>(std::move(m_ownedPixels));
+
+    cairo_surface_set_user_data(pCairoSurface->cairo(), &key, owned, [](void* data) { delete sc<std::vector<uint8_t>*>(data); });
+}
+
+void Hyprgraphics::CImage::loadPixels(const SPixelBuffer& buffer) {
+    constexpr double MAX_SIZE = INT_MAX / BYTES_PER_PIXEL;
+
+    if (std::endian::native != std::endian::little) {
+        lastError = "raw pixels are only supported on little endian";
+        return;
+    }
+
+    if (!(buffer.size.x >= 1 && buffer.size.y >= 1 && buffer.size.x <= MAX_SIZE && buffer.size.y <= MAX_SIZE)) {
+        lastError = "invalid pixel buffer size";
+        return;
+    }
+
+    const size_t WIDTH     = buffer.size.x;
+    const size_t HEIGHT    = buffer.size.y;
+    const size_t ROW_BYTES = WIDTH * BYTES_PER_PIXEL;
+
+    m_pixels        = buffer;
+    m_pixels.stride = buffer.stride ? buffer.stride : ROW_BYTES;
+
+    if (m_pixels.stride < ROW_BYTES || m_pixels.stride > INT_MAX || m_pixels.stride % BYTES_PER_PIXEL != 0) {
+        lastError = "invalid pixel buffer stride";
+        return;
+    }
+
+    if (buffer.data.size() < (m_pixels.stride * (HEIGHT - 1)) + ROW_BYTES) {
+        lastError = "pixel buffer is too small for its size and stride";
+        return;
+    }
+
+    if (rc<uintptr_t>(buffer.data.data()) % BYTES_PER_PIXEL != 0) {
+        lastError = "pixel buffer is not aligned to 4 bytes";
+        return;
+    }
+
+    imageHasAlpha = pixelFormatHasAlpha(buffer.format);
+
+    if (auto* surface = wrapPixels(viewOf(m_pixels)); surface) {
+        pCairoSurface = makeShared<CCairoSurface>(surface);
+
+        if (const auto STATUS = cairo_surface_status(surface); STATUS != CAIRO_STATUS_SUCCESS) {
+            lastError = std::format("Could not create surface: {}", cairo_status_to_string(STATUS));
+            pCairoSurface.reset();
+            return;
+        }
+    }
+
+    loadSuccess = true;
 }
 
 Hyprgraphics::CImage::~CImage() {
@@ -117,6 +199,16 @@ std::string Hyprgraphics::CImage::getError() {
 }
 
 Hyprutils::Memory::CSharedPointer<CCairoSurface> Hyprgraphics::CImage::cairoSurface() {
+    // RGB orders have no cairo equivalent, convert on demand
+    if (!pCairoSurface && loadSuccess) {
+        auto surface = makeShared<CCairoSurface>(copyPixels(viewOf(m_pixels)));
+
+        if (const auto STATUS = surface->status(); STATUS != CAIRO_STATUS_SUCCESS)
+            lastError = std::format("Could not create surface: {}", cairo_status_to_string(sc<cairo_status_t>(STATUS)));
+        else
+            pCairoSurface = surface;
+    }
+
     return pCairoSurface;
 }
 
