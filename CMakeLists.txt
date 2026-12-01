@@ -130,6 +130,13 @@ add_test(
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests
   COMMAND hyprgraphics_image "image")
 add_dependencies(tests hyprgraphics_image)
+add_executable(hyprgraphics_encode "tests/encode.cpp")
+target_link_libraries(hyprgraphics_encode PRIVATE hyprgraphics PkgConfig::deps)
+add_test(
+  NAME "Encode"
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests
+  COMMAND hyprgraphics_encode)
+add_dependencies(tests hyprgraphics_encode)
 add_executable(hyprgraphics_arg "tests/arg.cpp")
 target_link_libraries(hyprgraphics_arg PRIVATE hyprgraphics PkgConfig::deps)
 add_test(
