@@ -1,6 +1,8 @@
 #include "Pixels.hpp"
 #include "../../helpers/Memory.hpp"
 
+#include <algorithm>
+
 using namespace Hyprgraphics;
 
 static cairo_format_t cairoFormatOf(const SPixelView& view) {
@@ -17,6 +19,30 @@ bool Hyprgraphics::pixelFormatHasAlpha(ePixelFormat format) {
 
 eChannelOrder Hyprgraphics::pixelFormatOrder(ePixelFormat format) {
     return format == PIXEL_FORMAT_ARGB8888 || format == PIXEL_FORMAT_XRGB8888 ? CHANNEL_ORDER_BGR : CHANNEL_ORDER_RGB;
+}
+
+void Hyprgraphics::unpackPixels(const SPixelView& view, size_t x, size_t y, std::span<uint8_t> dst, size_t channels, eChannelOrder order) {
+    const uint8_t* src = view.at(x, y);
+    const size_t   R   = view.order == order ? 0 : 2;
+
+    for (size_t i = 0; i + channels <= dst.size(); i += channels, src += BYTES_PER_PIXEL) {
+        dst[i + 0] = src[R];
+        dst[i + 1] = src[1];
+        dst[i + 2] = src[2 - R];
+
+        if (channels != 4)
+            continue;
+
+        const uint32_t ALPHA = view.hasAlpha ? src[3] : 0xFF;
+        dst[i + 3]           = ALPHA;
+
+        if (ALPHA == 0xFF)
+            continue;
+
+        for (size_t c = 0; c < 3; ++c) {
+            dst[i + c] = ALPHA ? std::min((dst[i + c] * 255U + ALPHA / 2) / ALPHA, 255U) : 0;
+        }
+    }
 }
 
 cairo_surface_t* Hyprgraphics::wrapPixels(const SPixelView& view) {

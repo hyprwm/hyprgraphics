@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace Hyprgraphics {
     constexpr size_t BYTES_PER_PIXEL = 4;
@@ -27,6 +28,10 @@ namespace Hyprgraphics {
 
     bool          pixelFormatHasAlpha(ePixelFormat);
     eChannelOrder pixelFormatOrder(ePixelFormat);
+
+    // unpacks dst.size() / channels pixels, starting at (x, y).
+    // 4 channels: straight alpha. 3 channels: no alpha, blended onto black.
+    void unpackPixels(const SPixelView&, size_t x, size_t y, std::span<uint8_t> dst, size_t channels, eChannelOrder order);
 
     // cairo surface in the buffer's memory for BGR orders, nullptr otherwise.
     cairo_surface_t* wrapPixels(const SPixelView&);

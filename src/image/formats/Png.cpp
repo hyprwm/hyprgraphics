@@ -1,4 +1,5 @@
 #include "Png.hpp"
+#include "../../helpers/Memory.hpp"
 #include <cstddef>
 #include <vector>
 #include <filesystem>
@@ -8,6 +9,7 @@
 #include <png.h>
 #include <hyprutils/utils/ScopeGuard.hpp>
 using namespace Hyprutils::Utils;
+using namespace Hyprgraphics;
 
 static std::expected<cairo_surface_t*, std::string> loadPNG(png_structp, png_infop);
 
@@ -127,4 +129,77 @@ static std::expected<cairo_surface_t*, std::string> loadPNG(png_structp png, png
     cairo_surface_mark_dirty(CAIROSURFACE);
 
     return CAIROSURFACE;
+}
+
+struct SWriteState {
+    const SPixelView&    view;
+    const EncodeSink&    sink;
+    std::vector<uint8_t> row;
+    png_structp          png  = nullptr;
+    png_infop            info = nullptr;
+};
+
+static void customWriteFunction(png_structp png, png_bytep data, png_size_t length) {
+    const auto STATE = sc<SWriteState*>(png_get_io_ptr(png));
+
+    if (!STATE->sink({data, length}))
+        png_error(png, "write error");
+}
+
+static void customFlushFunction(png_structp png) {
+    ;
+}
+
+// png_error() jumps back here: don't keep anything with a destructor on the stack.
+static bool writePNG(SWriteState& state) {
+    const auto& VIEW = state.view;
+
+    if (setjmp(png_jmpbuf(state.png)))
+        return false;
+
+    png_set_write_fn(state.png, &state, customWriteFunction, customFlushFunction);
+    png_set_IHDR(state.png, state.info, VIEW.width, VIEW.height, 8, VIEW.hasAlpha ? PNG_COLOR_TYPE_RGB_ALPHA : PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
+                 PNG_FILTER_TYPE_DEFAULT);
+    png_write_info(state.png, state.info);
+
+    if (!VIEW.hasAlpha) {
+        png_set_filler(state.png, 0, PNG_FILLER_AFTER);
+
+        if (VIEW.order == CHANNEL_ORDER_BGR)
+            png_set_bgr(state.png);
+    }
+
+    for (size_t y = 0; y < VIEW.height; ++y) {
+        if (VIEW.hasAlpha) {
+            unpackPixels(VIEW, 0, y, state.row, 4, CHANNEL_ORDER_RGB);
+            png_write_row(state.png, state.row.data());
+        } else
+            png_write_row(state.png, VIEW.at(0, y));
+    }
+
+    png_write_end(state.png, state.info);
+
+    return true;
+}
+
+std::expected<void, std::string> PNG::encode(const SPixelView& view, const SImageEncodeOptions& options, const EncodeSink& sink) {
+    SWriteState state = {.view = view, .sink = sink};
+
+    state.png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+    if (!state.png)
+        return std::unexpected("saving png: couldn't init libpng");
+
+    CScopeGuard x([&state] { png_destroy_write_struct(&state.png, &state.info); });
+
+    state.info = png_create_info_struct(state.png);
+    if (!state.info)
+        return std::unexpected("saving png: couldn't init libpng");
+
+    if (view.hasAlpha)
+        state.row.resize(view.width * 4);
+
+    if (!writePNG(state))
+        return std::unexpected("saving png: failed to encode or write");
+
+    return {};
 }

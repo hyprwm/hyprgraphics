@@ -10,6 +10,10 @@
 #include <fstream>
 #include <vector>
 #include <cstring>
+#include <limits>
+#include <concepts>
+
+using namespace Hyprgraphics;
 
 class BmpHeader {
   public:
@@ -123,4 +127,54 @@ std::expected<cairo_surface_t*, std::string> BMP::createSurfaceFromBMP(const std
     cairo_surface_mark_dirty(cairoSurface);
 
     return cairoSurface;
+}
+
+static void appendLE(std::vector<uint8_t>& out, std::unsigned_integral auto value) {
+    for (size_t i = 0; i < sizeof(value); ++i) {
+        out.push_back(sc<uint8_t>(value >> (i * 8)));
+    }
+}
+
+std::expected<void, std::string> BMP::encode(const SPixelView& view, const SImageEncodeOptions& options, const EncodeSink& sink) {
+    constexpr uint32_t FILE_HEADER_SIZE = 14, INFO_HEADER_SIZE = 40, DATA_OFFSET = FILE_HEADER_SIZE + INFO_HEADER_SIZE;
+
+    // rows are padded to 4 bytes
+    const size_t ROW_SIZE   = ((view.width * 3) + 3) / 4 * 4;
+    const size_t IMAGE_SIZE = ROW_SIZE * view.height;
+
+    if (IMAGE_SIZE > std::numeric_limits<uint32_t>::max() - DATA_OFFSET)
+        return std::unexpected("saving bmp: image is too large");
+
+    std::vector<uint8_t> header = {'B', 'M'};
+    header.reserve(DATA_OFFSET);
+
+    appendLE(header, sc<uint32_t>(DATA_OFFSET + IMAGE_SIZE));
+    appendLE(header, uint32_t{0}); // reserved
+    appendLE(header, DATA_OFFSET);
+
+    appendLE(header, INFO_HEADER_SIZE);
+    appendLE(header, sc<uint32_t>(view.width));
+    appendLE(header, sc<uint32_t>(view.height));
+    appendLE(header, uint16_t{1});  // planes
+    appendLE(header, uint16_t{24}); // bits per pixel
+    appendLE(header, uint32_t{0});  // no compression
+    appendLE(header, sc<uint32_t>(IMAGE_SIZE));
+    appendLE(header, uint32_t{0}); // horizontal ppm
+    appendLE(header, uint32_t{0}); // vertical ppm
+    appendLE(header, uint32_t{0}); // palette colors
+    appendLE(header, uint32_t{0}); // important colors
+
+    if (!sink(header))
+        return std::unexpected("saving bmp: failed to write");
+
+    std::vector<uint8_t> row(ROW_SIZE);
+
+    for (size_t y = view.height; y-- > 0;) {
+        unpackPixels(view, 0, y, std::span{row}.first(view.width * 3), 3, CHANNEL_ORDER_BGR);
+
+        if (!sink(row))
+            return std::unexpected("saving bmp: failed to write");
+    }
+
+    return {};
 }

@@ -1,10 +1,18 @@
 #include "Jpeg.hpp"
+#include "../../helpers/Memory.hpp"
 
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <vector>
 #include <csetjmp>
+#include <jerror.h>
+#include <hyprutils/utils/ScopeGuard.hpp>
+
+using namespace Hyprgraphics;
+using namespace Hyprutils::Utils;
 
 // TODO: TurboJPEG C API and get rid of this
 jmp_buf     bailoutBuf = {};
@@ -73,4 +81,99 @@ std::expected<cairo_surface_t*, std::string> JPEG::createSurfaceFromJPEG(const s
     jpeg_destroy_decompress(&decompressStruct);
 
     return cairoSurface;
+}
+
+struct SCompressState {
+    jpeg_compress_struct              compressStruct = {};
+    jpeg_error_mgr                    errorManager   = {};
+    jpeg_destination_mgr              destination    = {};
+    jmp_buf                           bailout        = {};
+    std::array<char, JMSG_LENGTH_MAX> message        = {};
+    std::array<JOCTET, 65536>         buffer;
+    const EncodeSink&                 sink;
+
+    SCompressState(const EncodeSink& sink_) : sink(sink_) {}
+};
+
+static SCompressState* stateOf(void* clientData) {
+    return sc<SCompressState*>(clientData);
+}
+
+static void compressBailout(j_common_ptr info) {
+    auto state = stateOf(info->client_data);
+    info->err->format_message(info, state->message.data());
+    longjmp(state->bailout, 1);
+}
+
+static void resetDestination(j_compress_ptr info) {
+    auto state                          = stateOf(info->client_data);
+    state->destination.next_output_byte = state->buffer.data();
+    state->destination.free_in_buffer   = state->buffer.size();
+}
+
+static void writeDestination(j_compress_ptr info, size_t bytes) {
+    auto state = stateOf(info->client_data);
+
+    if (bytes > 0 && !state->sink({state->buffer.data(), bytes}))
+        ERREXIT(info, JERR_FILE_WRITE);
+}
+
+// free_in_buffer is not valid here, the entire buffer has to be written.
+static boolean emptyDestination(j_compress_ptr info) {
+    writeDestination(info, stateOf(info->client_data)->buffer.size());
+    resetDestination(info);
+    return TRUE;
+}
+
+static void finishDestination(j_compress_ptr info) {
+    auto state = stateOf(info->client_data);
+    writeDestination(info, state->buffer.size() - state->destination.free_in_buffer);
+}
+
+// libjpeg errors jump back here: don't keep anything with a destructor on the stack.
+static bool compressJPEG(SCompressState& state, const SPixelView& view, int quality) {
+    auto& cinfo = state.compressStruct;
+
+    if (setjmp(state.bailout))
+        return false;
+
+    jpeg_create_compress(&cinfo);
+
+    state.destination.init_destination    = resetDestination;
+    state.destination.empty_output_buffer = emptyDestination;
+    state.destination.term_destination    = finishDestination;
+
+    cinfo.dest             = &state.destination;
+    cinfo.image_width      = view.width;
+    cinfo.image_height     = view.height;
+    cinfo.input_components = BYTES_PER_PIXEL;
+    cinfo.in_color_space   = view.order == CHANNEL_ORDER_BGR ? JCS_EXT_BGRX : JCS_EXT_RGBX;
+
+    jpeg_set_defaults(&cinfo);
+    jpeg_set_quality(&cinfo, quality, TRUE);
+    jpeg_start_compress(&cinfo, TRUE);
+
+    while (cinfo.next_scanline < cinfo.image_height) {
+        JSAMPROW row = cc<JSAMPROW>(view.at(0, cinfo.next_scanline));
+        jpeg_write_scanlines(&cinfo, &row, 1);
+    }
+
+    jpeg_finish_compress(&cinfo);
+
+    return true;
+}
+
+std::expected<void, std::string> JPEG::encode(const SPixelView& view, const SImageEncodeOptions& options, const EncodeSink& sink) {
+    SCompressState state(sink);
+
+    state.compressStruct.err         = jpeg_std_error(&state.errorManager);
+    state.compressStruct.client_data = &state;
+    state.errorManager.error_exit    = compressBailout;
+
+    CScopeGuard x([&state] { jpeg_destroy_compress(&state.compressStruct); });
+
+    if (!compressJPEG(state, view, std::lround(options.quality)))
+        return std::unexpected(std::string{"saving jpeg: "} + state.message.data());
+
+    return {};
 }
