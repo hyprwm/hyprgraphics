@@ -1,4 +1,5 @@
 #include "Bmp.hpp"
+#include "../../helpers/Memory.hpp"
 
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -61,43 +62,39 @@ class BmpHeader {
         if (!imageSize)
             imageSize = sizeOfFile - dataOffset;
 
-        if (imageSize != (width * height * numberOfBitPerPixel / 8))
+        if (imageSize != rowSize() * height)
             return "Unable to parse bitmap header: wrong image size";
 
         file.seekg(dataOffset);
 
         return std::nullopt;
     };
-};
 
-static void reflectImage(unsigned char* image, uint32_t numberOfRows, int stride) {
-    int                        rowStart = 0;
-    int                        rowEnd   = numberOfRows - 1;
-    std::vector<unsigned char> temp;
-    temp.resize(stride);
-    while (rowStart < rowEnd) {
-        memcpy(&temp[0], &image[static_cast<size_t>(rowStart * stride)], stride);
-        memcpy(&image[static_cast<size_t>(rowStart * stride)], &image[static_cast<size_t>(rowEnd * stride)], stride);
-        memcpy(&image[static_cast<size_t>(rowEnd * stride)], &temp[0], stride);
-        rowStart++;
-        rowEnd--;
+    // rows are padded to 4 bytes
+    size_t rowSize() const {
+        return ((sc<size_t>(width) * numberOfBitPerPixel + 31) / 32) * 4;
     }
 };
 
-static void convertRgbToArgb(std::ifstream& imageStream, unsigned char* outputImage, uint32_t newImageSize) {
-    uint8_t       forthBitCounter = 0;
-    unsigned long imgCursor       = 0;
-    while (imgCursor < newImageSize) {
-        imageStream.read(reinterpret_cast<char*>(&outputImage[imgCursor]), 1);
-        imgCursor++;
-        forthBitCounter++;
-        if (forthBitCounter == 3) {
-            outputImage[imgCursor] = 0;
-            imgCursor++;
-            forthBitCounter = 0;
+// BMP stores its rows bottom-up, as BGR or BGRX
+static bool readPixels(std::ifstream& stream, const BmpHeader& header, uint8_t* data, size_t stride) {
+    const size_t         BYTES_PER_PIXEL = header.numberOfBitPerPixel / 8;
+    std::vector<uint8_t> row(header.rowSize());
+
+    for (size_t y = 0; y < header.height; ++y) {
+        if (!stream.read(rc<char*>(row.data()), row.size()))
+            return false;
+
+        uint8_t* dst = data + ((header.height - 1 - y) * stride);
+
+        for (size_t x = 0; x < header.width; ++x) {
+            memcpy(dst + (x * 4), row.data() + (x * BYTES_PER_PIXEL), 3);
+            dst[(x * 4) + 3] = 0xFF;
         }
     }
-};
+
+    return true;
+}
 
 std::expected<cairo_surface_t*, std::string> BMP::createSurfaceFromBMP(const std::string& path) {
     if (!std::filesystem::exists(path))
@@ -108,19 +105,22 @@ std::expected<cairo_surface_t*, std::string> BMP::createSurfaceFromBMP(const std
     if (const auto RET = bitmapHeader.load(bitmapImageStream); RET.has_value())
         return std::unexpected("loading bmp: " + *RET);
 
-    cairo_format_t format    = CAIRO_FORMAT_ARGB32;
-    int            stride    = cairo_format_stride_for_width(format, bitmapHeader.width);
-    unsigned char* imageData = (unsigned char*)malloc(static_cast<size_t>(bitmapHeader.height * stride));
-
-    if (bitmapHeader.numberOfBitPerPixel == 24)
-        convertRgbToArgb(bitmapImageStream, imageData, bitmapHeader.height * stride);
-    else if (bitmapHeader.numberOfBitPerPixel == 32)
-        bitmapImageStream.read(reinterpret_cast<char*>(&imageData), bitmapHeader.imageSize);
-    else {
-        bitmapImageStream.close();
+    if (bitmapHeader.numberOfBitPerPixel != 24 && bitmapHeader.numberOfBitPerPixel != 32)
         return std::unexpected("loading bmp: unsupported bmp stream");
+
+    auto cairoSurface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bitmapHeader.width, bitmapHeader.height);
+
+    if (cairo_surface_status(cairoSurface) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(cairoSurface);
+        return std::unexpected("loading bmp: cairo failed");
     }
-    bitmapImageStream.close();
-    reflectImage(imageData, bitmapHeader.height, stride);
-    return cairo_image_surface_create_for_data(imageData, format, bitmapHeader.width, bitmapHeader.height, stride);
+
+    if (!readPixels(bitmapImageStream, bitmapHeader, cairo_image_surface_get_data(cairoSurface), cairo_image_surface_get_stride(cairoSurface))) {
+        cairo_surface_destroy(cairoSurface);
+        return std::unexpected("loading bmp: unexpected end of file");
+    }
+
+    cairo_surface_mark_dirty(cairoSurface);
+
+    return cairoSurface;
 }
