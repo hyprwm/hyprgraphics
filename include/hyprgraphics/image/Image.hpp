@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <expected>
 #include <string>
 #include <span>
 #include <vector>
@@ -38,6 +39,11 @@ namespace Hyprgraphics {
         ePixelFormat              format = PIXEL_FORMAT_ARGB8888;
     };
 
+    struct SImageEncodeOptions {
+        float quality  = 90.F;  // 0 - 100, for lossy encoding
+        bool  lossless = false; // webp, jxl and avif only
+    };
+
     class CImage {
       public:
         CImage(const std::string& path, const Hyprutils::Math::Vector2D& size = {} /* Ignored if not svg */);
@@ -56,6 +62,11 @@ namespace Hyprgraphics {
         std::string                                      getMime();
 
         Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface();
+
+        // JPEG and BMP have no alpha, transparent pixels are blended onto black.
+        // An existing file is overwritten, and left incomplete if encoding fails midway.
+        std::expected<void, std::string>                 save(const std::string& path, eImageFormat format, const SImageEncodeOptions& options = {});
+        std::expected<std::vector<uint8_t>, std::string> encode(eImageFormat format, const SImageEncodeOptions& options = {});
 
         static bool                                      isImageFile(const std::string& path);
 

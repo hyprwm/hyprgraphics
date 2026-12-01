@@ -1,5 +1,6 @@
 #include <hyprgraphics/image/Image.hpp>
 #include "../helpers/Memory.hpp"
+#include "utils/EncodeSink.hpp"
 #include "utils/Format.hpp"
 #include "utils/Pixels.hpp"
 #include "formats/Bmp.hpp"
@@ -17,6 +18,7 @@
 #include <bit>
 #include <climits>
 #include <format>
+#include <fstream>
 
 using namespace Hyprgraphics;
 using namespace Hyprutils::Math;
@@ -30,6 +32,35 @@ static SPixelView viewOf(const SPixelBuffer& buffer) {
         .order    = pixelFormatOrder(buffer.format),
         .hasAlpha = pixelFormatHasAlpha(buffer.format),
     };
+}
+
+static SPixelView viewOf(CCairoSurface& surface, bool hasAlpha) {
+    cairo_surface_flush(surface.cairo());
+
+    const auto SIZE = surface.size();
+
+    return {
+        .data     = surface.data(),
+        .width    = sc<size_t>(SIZE.x),
+        .height   = sc<size_t>(SIZE.y),
+        .stride   = sc<size_t>(surface.stride()),
+        .order    = CHANNEL_ORDER_BGR,
+        .hasAlpha = hasAlpha,
+    };
+}
+
+using EncodeFn = std::expected<void, std::string> (*)(const SPixelView&, const SImageEncodeOptions&, const EncodeSink&);
+
+static std::expected<EncodeFn, std::string> encoderFor(eImageFormat format) {
+    if (std::endian::native != std::endian::little)
+        return std::unexpected("saving is only supported on little endian");
+
+    switch (format) {
+        case IMAGE_FORMAT_PNG: return PNG::encode;
+        case IMAGE_FORMAT_JPEG: return JPEG::encode;
+        case IMAGE_FORMAT_BMP: return BMP::encode;
+        default: return std::unexpected("saving is not supported for this format");
+    }
 }
 
 Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format, const Vector2D& size) {
@@ -214,6 +245,59 @@ Hyprutils::Memory::CSharedPointer<CCairoSurface> Hyprgraphics::CImage::cairoSurf
 
 std::string Hyprgraphics::CImage::getMime() {
     return mime;
+}
+
+std::expected<void, std::string> Hyprgraphics::CImage::save(const std::string& path, eImageFormat format, const SImageEncodeOptions& options) {
+    // check before truncating the file
+    if (!loadSuccess)
+        return std::unexpected("image is not loaded");
+
+    const auto ENCODER = encoderFor(format);
+    if (!ENCODER)
+        return std::unexpected(ENCODER.error());
+
+    // prefer the surface, it could've been drawn on
+    const auto    VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(m_pixels);
+
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file.good())
+        return std::unexpected("couldn't open file for writing");
+
+    const auto RESULT = (*ENCODER)(VIEW, options, [&file](std::span<const uint8_t> data) {
+        file.write(rc<const char*>(data.data()), data.size());
+        return file.good();
+    });
+
+    if (!RESULT)
+        return RESULT;
+
+    file.close();
+    if (!file.good())
+        return std::unexpected("failed to write file");
+
+    return {};
+}
+
+std::expected<std::vector<uint8_t>, std::string> Hyprgraphics::CImage::encode(eImageFormat format, const SImageEncodeOptions& options) {
+    if (!loadSuccess)
+        return std::unexpected("image is not loaded");
+
+    const auto ENCODER = encoderFor(format);
+    if (!ENCODER)
+        return std::unexpected(ENCODER.error());
+
+    const auto           VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(m_pixels);
+    std::vector<uint8_t> result;
+
+    const auto           RESULT = (*ENCODER)(VIEW, options, [&result](std::span<const uint8_t> data) {
+        result.append_range(data);
+        return true;
+    });
+
+    if (!RESULT)
+        return std::unexpected(RESULT.error());
+
+    return result;
 }
 
 bool Hyprgraphics::CImage::isImageFile(const std::string& path) {
