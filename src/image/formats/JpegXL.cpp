@@ -81,6 +81,13 @@ std::expected<cairo_surface_t*, std::string> JXL::createSurfaceFromJXL(const std
         } else if (status == JXL_DEC_FULL_IMAGE) {
             for (size_t i = 0; i < OUTPUTSIZE - 2; i += format.num_channels) {
                 std::swap(CAIRODATA[i + 0], CAIRODATA[i + 2]);
+
+                if (basicInfo.alpha_premultiplied)
+                    continue;
+
+                for (size_t c = 0; c < 3; ++c) {
+                    CAIRODATA[i + c] = (CAIRODATA[i + c] * CAIRODATA[i + 3] + 127) / 255;
+                }
             }
             cairo_surface_mark_dirty(cairoSurface);
             cairo_surface_set_mime_data(cairoSurface, "image/jxl", bytes.data(), bytes.size(), nullptr, nullptr);
