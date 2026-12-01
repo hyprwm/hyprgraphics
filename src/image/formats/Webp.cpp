@@ -59,7 +59,6 @@ std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(const s
         return std::unexpected("loading webp: webp decode failed");
 
     cairo_surface_mark_dirty(cairoSurface);
-    cairo_surface_set_mime_data(cairoSurface, "image/webp", bytes.data(), bytes.size(), nullptr, nullptr);
 
     WebPFreeDecBuffer(&config.output);
 
