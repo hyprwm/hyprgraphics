@@ -69,7 +69,6 @@ std::expected<cairo_surface_t*, std::string> JPEG::createSurfaceFromJPEG(const s
     }
 
     cairo_surface_mark_dirty(cairoSurface);
-    cairo_surface_set_mime_data(cairoSurface, CAIRO_MIME_TYPE_JPEG, bytes.data(), bytes.size(), nullptr, nullptr);
     jpeg_finish_decompress(&decompressStruct);
     jpeg_destroy_decompress(&decompressStruct);
 

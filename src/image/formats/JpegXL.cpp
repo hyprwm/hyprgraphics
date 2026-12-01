@@ -90,7 +90,6 @@ std::expected<cairo_surface_t*, std::string> JXL::createSurfaceFromJXL(const std
                 }
             }
             cairo_surface_mark_dirty(cairoSurface);
-            cairo_surface_set_mime_data(cairoSurface, "image/jxl", bytes.data(), bytes.size(), nullptr, nullptr);
             return cairoSurface;
         }
     }
