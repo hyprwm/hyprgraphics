@@ -13,8 +13,12 @@ CStaticImageResource::CStaticImageResource(const std::span<const uint8_t> data, 
 }
 
 void CStaticImageResource::render() {
-    auto image = CImage(m_data, m_format);
+    m_image = makeShared<CImage>(m_data, m_format);
 
-    m_asset.cairoSurface = image.cairoSurface();
+    m_asset.cairoSurface = m_image->cairoSurface();
     m_asset.pixelSize    = m_asset.cairoSurface && m_asset.cairoSurface->cairo() ? m_asset.cairoSurface->size() : Hyprutils::Math::Vector2D{};
+}
+
+CSharedPointer<CImage> CStaticImageResource::image() {
+    return m_image;
 }

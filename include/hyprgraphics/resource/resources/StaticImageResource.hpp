@@ -23,8 +23,13 @@ namespace Hyprgraphics {
 
         virtual void render();
 
+        // Available after finished, e.g. to play animated images. Not thread safe, use it from one thread at a time.
+        // When loaded from data, the data has to outlive the image.
+        Hyprutils::Memory::CSharedPointer<CImage> image();
+
       private:
-        const std::span<const uint8_t> m_data;
-        const eImageFormat             m_format = eImageFormat::IMAGE_FORMAT_PNG;
+        Hyprutils::Memory::CSharedPointer<CImage> m_image;
+        const std::span<const uint8_t>            m_data;
+        const eImageFormat                        m_format = eImageFormat::IMAGE_FORMAT_PNG;
     };
 };

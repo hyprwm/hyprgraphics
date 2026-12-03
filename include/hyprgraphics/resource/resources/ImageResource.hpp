@@ -26,10 +26,15 @@ namespace Hyprgraphics {
 
         virtual void render();
 
+        // Available after finished, e.g. to play animated images. Not thread safe, use it from one thread at a time.
+        // When loaded from data, the data has to outlive the image.
+        Hyprutils::Memory::CSharedPointer<CImage> image();
+
       private:
-        std::string               m_path;
-        Hyprutils::Math::Vector2D m_svgSize;
-        std::span<const uint8_t>  m_data;
-        SImageAdditionalData      m_additionalData;
+        Hyprutils::Memory::CSharedPointer<CImage> m_image;
+        std::string                               m_path;
+        Hyprutils::Math::Vector2D                 m_svgSize;
+        std::span<const uint8_t>                  m_data;
+        SImageAdditionalData                      m_additionalData;
     };
 };
