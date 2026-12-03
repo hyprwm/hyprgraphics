@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <span>
 #include <vector>
@@ -44,10 +45,16 @@ namespace Hyprgraphics {
         bool  lossless = false; // webp, jxl and avif only
     };
 
+    struct SImageAdditionalData {
+        // Extra CSS for svgs. It's a user stylesheet, so it needs !important to override the svg's own styles.
+        std::optional<std::string> svgStylesheet;
+    };
+
     class CImage {
       public:
-        CImage(const std::string& path, const Hyprutils::Math::Vector2D& size = {} /* Ignored if not svg */);
-        CImage(std::span<const uint8_t>, eImageFormat format = IMAGE_FORMAT_AUTO, const Hyprutils::Math::Vector2D& size = {} /* Ignored if not svg */);
+        CImage(const std::string& path, const Hyprutils::Math::Vector2D& size = {} /* Ignored if not svg */, const SImageAdditionalData& additionalData = {});
+        CImage(std::span<const uint8_t>, eImageFormat format = IMAGE_FORMAT_AUTO, const Hyprutils::Math::Vector2D& size = {} /* Ignored if not svg */,
+               const SImageAdditionalData& additionalData = {});
         explicit CImage(const SPixelBuffer& buffer);
         CImage(std::vector<uint8_t>&& data, const Hyprutils::Math::Vector2D& size, ePixelFormat format, size_t stride = 0 /* tightly packed */);
         ~CImage();

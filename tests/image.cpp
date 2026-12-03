@@ -3,6 +3,8 @@
 #include <format>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <string_view>
 #include <vector>
 #include <hyprgraphics/image/Image.hpp>
 #include "shared.hpp"
@@ -69,6 +71,24 @@ static std::vector<uint8_t> getImageBuffer(const std::string& path) {
     return buffer;
 }
 
+// the color of the top left pixel, ARGB
+static uint32_t svgColor(const std::optional<std::string>& stylesheet) {
+    constexpr std::string_view SVG = R"(<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
+    <style id="current-color-scheme">.ColorScheme-Text { color: #000000; }</style>
+    <rect class="ColorScheme-Text" width="4" height="4" style="fill:currentColor"/>
+</svg>)";
+
+    auto                       image = CImage(std::span{reinterpret_cast<const uint8_t*>(SVG.data()), SVG.size()}, IMAGE_FORMAT_SVG, {4, 4}, {.svgStylesheet = stylesheet});
+
+    if (!image.success()) {
+        std::println("Failed to load the svg: {}", image.getError());
+        return 0;
+    }
+
+    cairo_surface_flush(image.cairoSurface()->cairo());
+    return *reinterpret_cast<uint32_t*>(image.cairoSurface()->data());
+}
+
 int main(int argc, char** argv, char** envp) {
     int ret = 0;
 
@@ -97,6 +117,9 @@ int main(int argc, char** argv, char** envp) {
 
     auto svgBuffer = getImageBuffer("./resource/images/hyprland.svg");
     EXPECT(tryLoadImageFromBuffer(pngBuffer, Hyprgraphics::IMAGE_FORMAT_AUTO), true);
+
+    EXPECT(svgColor(std::nullopt), 0xFF000000);
+    EXPECT(svgColor(".ColorScheme-Text { color: #ff0000 !important; }"), 0xFFFF0000);
 
     return ret;
 }
