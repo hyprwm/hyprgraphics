@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -9,6 +10,7 @@
 #include <cairo/cairo.h>
 #include "../cairo/CairoSurface.hpp"
 #include <hyprutils/memory/SharedPtr.hpp>
+#include <hyprutils/memory/UniquePtr.hpp>
 
 namespace Hyprgraphics {
     enum eImageFormat : uint8_t {
@@ -51,9 +53,17 @@ namespace Hyprgraphics {
         std::optional<std::string> svgStylesheet;
     };
 
+    struct SImageFrame {
+        Hyprutils::Memory::CSharedPointer<CCairoSurface> surface;
+        std::chrono::milliseconds                        duration{0}; // 0 for static images
+    };
+
+    struct SImageAnimation;
+
     class CImage {
       public:
         CImage(const std::string& path, const Hyprutils::Math::Vector2D& size = {} /* Ignored if not svg */, const SImageAdditionalData& additionalData = {});
+        // The data has to stay alive for as long as the CImage if it's animated.
         CImage(std::span<const uint8_t>, eImageFormat format = IMAGE_FORMAT_AUTO, const Hyprutils::Math::Vector2D& size = {} /* Ignored if not svg */,
                const SImageAdditionalData& additionalData = {});
         explicit CImage(const SPixelBuffer& buffer);
@@ -69,7 +79,15 @@ namespace Hyprgraphics {
         std::string                                      getError();
         std::string                                      getMime();
 
-        Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface();
+        Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface(); // the first frame for animated images
+
+        // Animated images (gif) decode their frames lazily, static images have a single frame: cairoSurface().
+        // Frames of animated images are newly allocated, and frame() moves nextFrame() to the one after it.
+        size_t                                  frameCount();
+        size_t                                  loopCount(); // how many times to play the animation, 0 means forever
+        std::expected<SImageFrame, std::string> frame(size_t i);
+        std::expected<SImageFrame, std::string> nextFrame(); // wraps around after the last frame
+        void                                    rewind();
 
         // JPEG and BMP have no alpha, transparent pixels are blended onto black.
         // An existing file is overwritten, and left incomplete if encoding fails midway.
@@ -80,6 +98,8 @@ namespace Hyprgraphics {
 
       private:
         void                                             loadPixels(const SPixelBuffer& buffer);
+        std::expected<cairo_surface_t*, std::string>     loadGIF(std::vector<uint8_t>&& data);
+        std::expected<cairo_surface_t*, std::string>     loadGIF(std::span<const uint8_t> data);
 
         std::string                                      lastError, filepath, mime;
         Hyprutils::Math::Vector2D                        m_svgSize;
@@ -87,5 +107,8 @@ namespace Hyprgraphics {
         SPixelBuffer                                     m_pixels;
         std::vector<uint8_t>                             m_ownedPixels;
         bool                                             imageHasAlpha = true, loadSuccess = false;
+
+        // nullptr for static images
+        Hyprutils::Memory::CUniquePointer<SImageAnimation> m_animation;
     };
 };
