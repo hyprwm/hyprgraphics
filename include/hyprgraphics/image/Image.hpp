@@ -19,6 +19,7 @@ namespace Hyprgraphics {
         IMAGE_FORMAT_BMP,
         IMAGE_FORMAT_SVG,
         IMAGE_FORMAT_WEBP,
+        IMAGE_FORMAT_GIF,
 
         IMAGE_FORMAT_ERROR,
         IMAGE_FORMAT_AUTO, // take an educated guess
