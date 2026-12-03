@@ -14,6 +14,7 @@
 #include "formats/Webp.hpp"
 #include "formats/Png.hpp"
 #include "formats/Svg.hpp"
+#include "formats/Gif.hpp"
 #include <magic.h>
 #include <bit>
 #include <climits>
@@ -22,6 +23,23 @@
 
 using namespace Hyprgraphics;
 using namespace Hyprutils::Math;
+using namespace std::chrono_literals;
+
+struct Hyprgraphics::SImageAnimation {
+    std::vector<uint8_t> ownedData; // when loaded from a file, the decoder references it
+    UP<GIF::CDecoder>    decoder;
+    size_t               next = 0;
+};
+
+static std::vector<uint8_t> readFile(const std::string& path) {
+    std::ifstream        file(path, std::ios::binary | std::ios::ate);
+    std::vector<uint8_t> data(file.good() ? sc<size_t>(file.tellg()) : 0);
+
+    file.seekg(0);
+    file.read(rc<char*>(data.data()), data.size());
+
+    return data;
+}
 
 static SPixelView viewOf(const SPixelBuffer& buffer) {
     return {
@@ -93,7 +111,8 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
         case IMAGE_FORMAT_SVG: CAIROSURFACE = SVG::createSurfaceFromData(data, size, additionalData.svgStylesheet); break;
-        default: lastError = "Currently only PNG and AVIF images are supported for embedding"; return;
+        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadGIF(data); break;
+        default: lastError = "Currently only PNG, AVIF, SVG and GIF images are supported for embedding"; return;
     }
 
     if (!CAIROSURFACE) {
@@ -139,7 +158,7 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
         case IMAGE_FORMAT_JPEG: CAIROSURFACE = JPEG::createSurfaceFromJPEG(path); break;
         case IMAGE_FORMAT_SVG: CAIROSURFACE = SVG::createSurfaceFromSVG(path, size, additionalData.svgStylesheet); break;
         case IMAGE_FORMAT_WEBP: CAIROSURFACE = WEBP::createSurfaceFromWEBP(path); break;
-        case IMAGE_FORMAT_GIF: lastError = "gif loading is not implemented"; return;
+        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadGIF(readFile(path)); break;
         default: lastError = "internal error"; return;
     }
 
@@ -223,6 +242,36 @@ void Hyprgraphics::CImage::loadPixels(const SPixelBuffer& buffer) {
     }
 
     loadSuccess = true;
+}
+
+std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadGIF(std::vector<uint8_t>&& data) {
+    m_animation            = makeUnique<SImageAnimation>();
+    m_animation->ownedData = std::move(data);
+
+    return loadGIF(m_animation->ownedData);
+}
+
+std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadGIF(std::span<const uint8_t> data) {
+    auto decoder = GIF::CDecoder::create(data);
+    if (!decoder) {
+        m_animation.reset();
+        return std::unexpected(decoder.error());
+    }
+
+    auto first = (*decoder)->decode(0);
+
+    // a single frame is just a static image
+    if (!first || (*decoder)->frameCount() == 1) {
+        m_animation.reset();
+        return first;
+    }
+
+    if (!m_animation)
+        m_animation = makeUnique<SImageAnimation>();
+
+    m_animation->decoder = std::move(*decoder);
+
+    return first;
 }
 
 Hyprgraphics::CImage::~CImage() {
@@ -310,6 +359,43 @@ std::expected<std::vector<uint8_t>, std::string> Hyprgraphics::CImage::encode(eI
         return std::unexpected(RESULT.error());
 
     return result;
+}
+
+size_t Hyprgraphics::CImage::frameCount() {
+    return m_animation ? m_animation->decoder->frameCount() : 1;
+}
+
+size_t Hyprgraphics::CImage::loopCount() {
+    return m_animation ? m_animation->decoder->loopCount() : 1;
+}
+
+std::expected<SImageFrame, std::string> Hyprgraphics::CImage::frame(size_t i) {
+    if (!loadSuccess)
+        return std::unexpected("image is not loaded");
+
+    if (!m_animation) {
+        if (i != 0)
+            return std::unexpected("frame out of range");
+
+        return SImageFrame{.surface = cairoSurface(), .duration = 0ms};
+    }
+
+    const auto SURFACE = m_animation->decoder->decode(i);
+    if (!SURFACE)
+        return std::unexpected(SURFACE.error());
+
+    m_animation->next = (i + 1) % frameCount();
+
+    return SImageFrame{.surface = makeShared<CCairoSurface>(*SURFACE), .duration = m_animation->decoder->duration(i)};
+}
+
+std::expected<SImageFrame, std::string> Hyprgraphics::CImage::nextFrame() {
+    return frame(m_animation ? m_animation->next : 0);
+}
+
+void Hyprgraphics::CImage::rewind() {
+    if (m_animation)
+        m_animation->next = 0;
 }
 
 bool Hyprgraphics::CImage::isImageFile(const std::string& path) {
