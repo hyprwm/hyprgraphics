@@ -16,6 +16,8 @@ static eImageFormat formatFromStr(const std::string& r) {
         return IMAGE_FORMAT_BMP;
     if (r == "image/webp")
         return IMAGE_FORMAT_WEBP;
+    if (r == "image/gif")
+        return IMAGE_FORMAT_GIF;
     if (r == "image/svg" || r.starts_with("image/svg") /* +xml */)
         return IMAGE_FORMAT_SVG;
     if (r == "image/jxl")
@@ -83,6 +85,7 @@ const char* Hyprgraphics::mimeOf(eImageFormat f) {
         case IMAGE_FORMAT_JXL: return "image/jxl";
         case IMAGE_FORMAT_SVG: return "image/svg";
         case IMAGE_FORMAT_WEBP: return "image/webp";
+        case IMAGE_FORMAT_GIF: return "image/gif";
         default: return "error";
     }
 }
