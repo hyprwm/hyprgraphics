@@ -16,6 +16,7 @@ Dep list:
  - hyprutils
  - libjpeg
  - libwebp
+ - giflib
  - libjxl [optional]
  - libjxl_cms [optional]
  - libjxl_threads [optional]

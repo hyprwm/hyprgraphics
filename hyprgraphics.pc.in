@@ -10,3 +10,4 @@ Requires: cairo hyprutils pangocairo glesv2
 Requires.private: @HYPRGRAPHICS_PRIVATE_REQUIRES@
 Cflags: -I${includedir}
 Libs: -L${libdir} -lhyprgraphics
+Libs.private: -lgif
