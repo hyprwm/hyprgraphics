@@ -7,9 +7,14 @@
 #include <string_view>
 #include <vector>
 #include <hyprgraphics/image/Image.hpp>
+#include <hyprgraphics/resource/AsyncResourceGatherer.hpp>
+#include <hyprgraphics/resource/resources/ImageResource.hpp>
+#include <hyprutils/memory/Atomic.hpp>
 #include "shared.hpp"
 
 using namespace Hyprgraphics;
+using namespace Hyprutils::Memory;
+using namespace std::chrono_literals;
 
 static bool tryLoadImageFromFile(const std::string& path) {
     auto image = path.ends_with("svg") ? CImage(path, {512, 512}) : CImage(path);
@@ -89,6 +94,91 @@ static uint32_t svgColor(const std::optional<std::string>& stylesheet) {
     return *reinterpret_cast<uint32_t*>(image.cairoSurface()->data());
 }
 
+static uint32_t pixelAt(const CSharedPointer<CCairoSurface>& surface, int x, int y) {
+    return *reinterpret_cast<const uint32_t*>(surface->data() + (y * surface->stride()) + (x * 4));
+}
+
+// hyprland.gif is 16x16, with 4 frames and 3 repeats:
+// 0: red, 50ms
+// 1: green top left quarter, disposed to background, 200ms
+// 2: bottom right quarter, top half blue and bottom half yellow, interlaced, disposed to previous, 300ms
+// 3: transparent except for a white top right pixel from a local color map, 0ms which plays as 100ms
+static int testGif() {
+    int                ret = 0;
+
+    constexpr uint32_t RED = 0xFFFF0000, GREEN = 0xFF00FF00, BLUE = 0xFF0000FF, YELLOW = 0xFFFFFF00, WHITE = 0xFFFFFFFF, CLEAR = 0;
+
+    struct SExpectedFrame {
+        std::chrono::milliseconds duration;
+        uint32_t                  topLeft, bottomRightTop, bottomRightBottom, topRight;
+    };
+
+    const SExpectedFrame EXPECTED[] = {
+        {50ms, RED, RED, RED, RED},
+        {200ms, GREEN, RED, RED, RED},
+        {300ms, CLEAR, BLUE, YELLOW, RED},
+        {100ms, CLEAR, RED, RED, WHITE},
+    };
+
+    const auto CHECK_FRAME = [&](size_t i, const std::expected<SImageFrame, std::string>& frame) {
+        EXPECT(frame.has_value(), true);
+        if (!frame)
+            return;
+
+        EXPECT(frame->duration.count(), EXPECTED[i].duration.count());
+        EXPECT(pixelAt(frame->surface, 0, 0), EXPECTED[i].topLeft);
+        EXPECT(pixelAt(frame->surface, 12, 9), EXPECTED[i].bottomRightTop);
+        EXPECT(pixelAt(frame->surface, 12, 12), EXPECTED[i].bottomRightBottom);
+        EXPECT(pixelAt(frame->surface, 15, 0), EXPECTED[i].topRight);
+    };
+
+    CImage image("./resource/images/hyprland.gif");
+
+    EXPECT(image.success(), true);
+    EXPECT(image.frameCount(), 4);
+    EXPECT(image.loopCount(), 4);
+    EXPECT(pixelAt(image.cairoSurface(), 0, 0), RED);
+
+    for (size_t i = 0; i < 4; ++i) {
+        CHECK_FRAME(i, image.nextFrame());
+    }
+
+    // wraps around
+    CHECK_FRAME(0, image.nextFrame());
+
+    // going back replays from the start
+    CHECK_FRAME(3, image.frame(3));
+    CHECK_FRAME(1, image.frame(1));
+    CHECK_FRAME(2, image.nextFrame());
+
+    EXPECT(image.frame(4).has_value(), false);
+
+    auto   buffer = getImageBuffer("./resource/images/hyprland.gif");
+    CImage fromBuffer(buffer);
+
+    EXPECT(fromBuffer.frameCount(), 4);
+    CHECK_FRAME(2, fromBuffer.frame(2));
+
+    // static images are a single frame
+    CImage png("./resource/images/hyprland.png");
+
+    EXPECT(png.frameCount(), 1);
+    EXPECT(png.frame(0)->surface == png.cairoSurface(), true);
+    EXPECT(png.frame(1).has_value(), false);
+
+    // resources keep the image around for playback
+    CAsyncResourceGatherer               gatherer;
+    auto                                 gifResource = makeAtomicShared<CImageResource>("./resource/images/hyprland.gif");
+    CAtomicSharedPointer<IAsyncResource> resource(gifResource);
+
+    gatherer.enqueue(resource);
+    gatherer.await(resource);
+
+    EXPECT(gifResource->image() && gifResource->image()->frameCount() == 4, true);
+
+    return ret;
+}
+
 int main(int argc, char** argv, char** envp) {
     int ret = 0;
 
@@ -120,6 +210,8 @@ int main(int argc, char** argv, char** envp) {
 
     EXPECT(svgColor(std::nullopt), 0xFF000000);
     EXPECT(svgColor(".ColorScheme-Text { color: #ff0000 !important; }"), 0xFFFF0000);
+
+    EXPECT(testGif(), 0);
 
     return ret;
 }
