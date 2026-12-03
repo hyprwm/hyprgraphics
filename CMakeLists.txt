@@ -64,6 +64,8 @@ pkg_check_modules(
   libpng
   librsvg-2.0)
 
+find_package(GIF REQUIRED)
+
 pkg_check_modules(
   JXL
   IMPORTED_TARGET
@@ -111,7 +113,7 @@ target_include_directories(
   PRIVATE "./src")
 set_target_properties(hyprgraphics PROPERTIES VERSION ${HYPRGRAPHICS_VERSION}
                                               SOVERSION 6)
-target_link_libraries(hyprgraphics PkgConfig::deps)
+target_link_libraries(hyprgraphics PkgConfig::deps GIF::GIF)
 if(JXL_FOUND)
   target_link_libraries(hyprgraphics PkgConfig::JXL)
 endif()

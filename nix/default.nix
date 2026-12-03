@@ -7,6 +7,7 @@
   cairo,
   dejavu_fonts,
   file,
+  giflib,
   hyprutils,
   libGL,
   libdrm,
@@ -63,6 +64,7 @@ customStdenv.mkDerivation {
 
   buildInputs = [
     file
+    giflib
     libdrm
     libheif
     libjpeg
