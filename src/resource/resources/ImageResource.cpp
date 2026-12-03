@@ -24,8 +24,12 @@ CImageResource::CImageResource(const std::span<const uint8_t>& data, const Hypru
 }
 
 void CImageResource::render() {
-    auto image = !m_data.empty() ? CImage(m_data, IMAGE_FORMAT_AUTO, m_svgSize, m_additionalData) : CImage(m_path, m_svgSize, m_additionalData);
+    m_image = !m_data.empty() ? makeShared<CImage>(m_data, IMAGE_FORMAT_AUTO, m_svgSize, m_additionalData) : makeShared<CImage>(m_path, m_svgSize, m_additionalData);
 
-    m_asset.cairoSurface = image.cairoSurface();
+    m_asset.cairoSurface = m_image->cairoSurface();
     m_asset.pixelSize    = m_asset.cairoSurface && m_asset.cairoSurface->cairo() ? m_asset.cairoSurface->size() : Hyprutils::Math::Vector2D{};
+}
+
+CSharedPointer<CImage> CImageResource::image() {
+    return m_image;
 }
