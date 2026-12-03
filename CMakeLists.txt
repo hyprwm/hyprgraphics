@@ -59,6 +59,7 @@ pkg_check_modules(
   pangocairo
   hyprutils
   libjpeg
+  lcms2
   libwebp
   libmagic
   libpng
@@ -94,7 +95,7 @@ endif()
 # Build the pkg-config Requires.private list, only advertising optional deps
 # that were actually found and linked, so downstream pkg-config resolution
 # does not fail on systems where e.g. libheif / libjxl are absent.
-set(HYPRGRAPHICS_PRIVATE_REQUIRES "libdrm pixman-1 libpng libjpeg libwebp librsvg-2.0 libmagic")
+set(HYPRGRAPHICS_PRIVATE_REQUIRES "libdrm pixman-1 libpng libjpeg lcms2 libwebp librsvg-2.0 libmagic")
 if(JXL_FOUND)
   string(APPEND HYPRGRAPHICS_PRIVATE_REQUIRES " libjxl libjxl_cms libjxl_threads")
 endif()

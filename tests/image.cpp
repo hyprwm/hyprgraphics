@@ -71,6 +71,27 @@ static std::vector<uint8_t> getImageBuffer(const std::string& path) {
     return buffer;
 }
 
+static bool xybRedIsDecodedAsSRGB() {
+    CImage image("./resource/images/red_xyb.jpg");
+    if (!image.success()) {
+        std::println("Failed to load XYB JPEG: {}", image.getError());
+        return false;
+    }
+
+    const auto SURFACE = image.cairoSurface();
+    cairo_surface_flush(SURFACE->cairo());
+    const auto pixel = *reinterpret_cast<const uint32_t*>(SURFACE->data() + 32 * SURFACE->stride() + 32 * 4);
+    const auto red = (pixel >> 16) & 0xFF;
+    const auto green = (pixel >> 8) & 0xFF;
+    const auto blue = pixel & 0xFF;
+
+    if (red == 255 && green == 0 && blue == 0)
+        return true;
+
+    std::println("XYB red decoded to unexpected sRGB color ({}, {}, {})", red, green, blue);
+    return false;
+}
+
 // the color of the top left pixel, ARGB
 static uint32_t svgColor(const std::optional<std::string>& stylesheet) {
     constexpr std::string_view SVG = R"(<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
@@ -117,6 +138,8 @@ int main(int argc, char** argv, char** envp) {
 
     auto svgBuffer = getImageBuffer("./resource/images/hyprland.svg");
     EXPECT(tryLoadImageFromBuffer(pngBuffer, Hyprgraphics::IMAGE_FORMAT_AUTO), true);
+
+    EXPECT(xybRedIsDecodedAsSRGB(), true);
 
     EXPECT(svgColor(std::nullopt), 0xFF000000);
     EXPECT(svgColor(".ColorScheme-Text { color: #ff0000 !important; }"), 0xFFFF0000);
