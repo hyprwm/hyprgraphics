@@ -112,7 +112,7 @@ target_include_directories(
   PUBLIC "./include"
   PRIVATE "./src")
 set_target_properties(hyprgraphics PROPERTIES VERSION ${HYPRGRAPHICS_VERSION}
-                                              SOVERSION 6)
+                                              SOVERSION 7)
 target_link_libraries(hyprgraphics PkgConfig::deps GIF::GIF)
 if(JXL_FOUND)
   target_link_libraries(hyprgraphics PkgConfig::JXL)
