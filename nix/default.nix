@@ -13,6 +13,7 @@
   libdrm,
   libheif,
   libjpeg,
+  lcms2,
   libjxl,
   librsvg,
   libspng,
@@ -68,6 +69,7 @@ customStdenv.mkDerivation {
     libdrm
     libheif
     libjpeg
+    lcms2
     libjxl
     librsvg
     libspng
