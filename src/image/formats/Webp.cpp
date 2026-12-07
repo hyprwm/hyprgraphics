@@ -1,17 +1,21 @@
 #include "Webp.hpp"
 #include "../../helpers/Memory.hpp"
 
+#include <bit>
 #include <cstddef>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <webp/decode.h>
+#include <webp/demux.h>
 #include <webp/encode.h>
 #include <vector>
 #include <hyprutils/utils/ScopeGuard.hpp>
 
 using namespace Hyprgraphics;
 using namespace Hyprutils::Utils;
+using namespace WEBP;
+using namespace std::chrono_literals;
 
 std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(const std::string& path) {
 
@@ -139,4 +143,109 @@ std::expected<void, std::string> WEBP::encode(const SPixelView& view, const SIma
         return std::unexpected(std::format("saving webp: failed to encode (error {})", sc<int>(picture.error_code)));
 
     return {};
+}
+
+CAnimDecoder::~CAnimDecoder() {
+    if (m_decoder)
+        WebPAnimDecoderDelete(m_decoder);
+}
+
+std::expected<UP<CAnimDecoder>, std::string> CAnimDecoder::create(std::span<const uint8_t> data) {
+    // libwebp has no ARGB output for animations, which is what cairo wants on big endian
+    if (std::endian::native != std::endian::little)
+        return std::unexpected("loading webp: animations are only supported on little endian");
+
+    WebPAnimDecoderOptions options;
+    if (!WebPAnimDecoderOptionsInit(&options))
+        return std::unexpected("loading webp: WebPAnimDecoderOptionsInit failed");
+
+    options.color_mode = MODE_bgrA;
+
+    const WebPData WEBPDATA = {.bytes = data.data(), .size = data.size()};
+    auto           decoder  = UP<CAnimDecoder>(new CAnimDecoder());
+
+    decoder->m_decoder = WebPAnimDecoderNew(&WEBPDATA, &options);
+    if (!decoder->m_decoder)
+        return std::unexpected("loading webp: invalid animation");
+
+    WebPAnimInfo info;
+    if (!WebPAnimDecoderGetInfo(decoder->m_decoder, &info))
+        return std::unexpected("loading webp: WebPAnimDecoderGetInfo failed");
+
+    decoder->m_width  = info.canvas_width;
+    decoder->m_height = info.canvas_height;
+    decoder->m_loops  = info.loop_count;
+
+    // the decoder only reports when frames start, the durations are in the demuxer
+    WebPIterator iter;
+    if (WebPDemuxGetFrame(WebPAnimDecoderGetDemuxer(decoder->m_decoder), 1, &iter)) {
+        do {
+            // like browsers, bump tiny delays to 100ms
+            decoder->m_durations.emplace_back(iter.duration <= 10 ? 100ms : std::chrono::milliseconds{iter.duration});
+        } while (WebPDemuxNextFrame(&iter));
+
+        WebPDemuxReleaseIterator(&iter);
+    }
+
+    if (decoder->m_durations.empty())
+        return std::unexpected("loading webp: no frames");
+
+    return decoder;
+}
+
+void CAnimDecoder::reset() {
+    WebPAnimDecoderReset(m_decoder);
+    m_canvas = nullptr;
+    m_next   = 0;
+}
+
+std::expected<cairo_surface_t*, std::string> CAnimDecoder::decode(size_t frame) {
+    if (frame >= m_durations.size())
+        return std::unexpected("decoding webp: frame out of range");
+
+    if (frame + 1 < m_next)
+        reset();
+
+    while (m_next <= frame) {
+        int timestamp = 0;
+
+        if (!WebPAnimDecoderGetNext(m_decoder, &m_canvas, &timestamp)) {
+            reset();
+            return std::unexpected("decoding webp: failed to decode frame");
+        }
+
+        ++m_next;
+    }
+
+    auto* surface = copyPixels({
+        .data     = m_canvas,
+        .width    = m_width,
+        .height   = m_height,
+        .stride   = m_width * BYTES_PER_PIXEL,
+        .order    = CHANNEL_ORDER_BGR,
+        .hasAlpha = true,
+    });
+
+    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(surface);
+        return std::unexpected("decoding webp: cairo failed");
+    }
+
+    return surface;
+}
+
+Hyprutils::Math::Vector2D CAnimDecoder::size() const {
+    return {sc<double>(m_width), sc<double>(m_height)};
+}
+
+size_t CAnimDecoder::frameCount() const {
+    return m_durations.size();
+}
+
+size_t CAnimDecoder::loopCount() const {
+    return m_loops;
+}
+
+std::chrono::milliseconds CAnimDecoder::duration(size_t frame) const {
+    return frame < m_durations.size() ? m_durations[frame] : 0ms;
 }
