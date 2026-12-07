@@ -1,5 +1,6 @@
 #include <hyprgraphics/image/Image.hpp>
 #include "../helpers/Memory.hpp"
+#include "utils/AnimationDecoder.hpp"
 #include "utils/EncodeSink.hpp"
 #include "utils/Format.hpp"
 #include "utils/Pixels.hpp"
@@ -26,9 +27,9 @@ using namespace Hyprutils::Math;
 using namespace std::chrono_literals;
 
 struct Hyprgraphics::SImageAnimation {
-    std::vector<uint8_t> ownedData; // when loaded from a file, the decoder references it
-    UP<GIF::CDecoder>    decoder;
-    size_t               next = 0;
+    std::vector<uint8_t>  ownedData; // when loaded from a file, the decoder references it
+    UP<IAnimationDecoder> decoder;
+    size_t                next = 0;
 };
 
 static std::vector<uint8_t> readFile(const std::string& path) {

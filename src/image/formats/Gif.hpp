@@ -1,15 +1,10 @@
 #pragma once
 
 #include "../../helpers/Memory.hpp"
+#include "../utils/AnimationDecoder.hpp"
 
-#include <hyprutils/math/Vector2D.hpp>
-
-#include <cairo/cairo.h>
-#include <chrono>
 #include <cstdint>
-#include <expected>
 #include <span>
-#include <string>
 #include <vector>
 
 typedef struct GifFileType GifFileType;
@@ -25,22 +20,21 @@ namespace GIF {
 
     // Lazily decodes a gif, holding only the compressed data and the composited canvas.
     // The data is not copied, and has to outlive the decoder.
-    class CDecoder {
+    class CDecoder : public Hyprgraphics::IAnimationDecoder {
       public:
-        ~CDecoder();
+        ~CDecoder() override;
 
         CDecoder(const CDecoder&)                                                  = delete;
         CDecoder&                                       operator=(const CDecoder&) = delete;
 
         static std::expected<UP<CDecoder>, std::string> create(std::span<const uint8_t> data);
 
-        Hyprutils::Math::Vector2D                       size() const;
-        size_t                                          frameCount() const;
-        size_t                                          loopCount() const;
-        std::chrono::milliseconds                       duration(size_t frame) const;
+        Hyprutils::Math::Vector2D                       size() const override;
+        size_t                                          frameCount() const override;
+        size_t                                          loopCount() const override;
+        std::chrono::milliseconds                       duration(size_t frame) const override;
 
-        // newly allocated surface with the frame composited. Cheap for the next frame, replays from the start when going back.
-        std::expected<cairo_surface_t*, std::string> decode(size_t frame);
+        std::expected<cairo_surface_t*, std::string>    decode(size_t frame) override;
 
       private:
         explicit CDecoder(std::span<const uint8_t> data);
