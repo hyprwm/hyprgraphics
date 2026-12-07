@@ -3,9 +3,7 @@
 
 #include <bit>
 #include <cstddef>
-#include <filesystem>
 #include <format>
-#include <fstream>
 #include <webp/decode.h>
 #include <webp/demux.h>
 #include <webp/encode.h>
@@ -17,21 +15,15 @@ using namespace Hyprutils::Utils;
 using namespace WEBP;
 using namespace std::chrono_literals;
 
-std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(const std::string& path) {
+bool WEBP::isAnimated(std::span<const uint8_t> data) {
+    WebPBitstreamFeatures features;
+    return WebPGetFeatures(data.data(), data.size(), &features) == VP8_STATUS_OK && features.has_animation;
+}
 
-    if (!std::filesystem::exists(path))
-        return std::unexpected("loading webp: file doesn't exist");
+std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(std::span<const uint8_t> bytes) {
 
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    file.exceptions(std::ifstream::failbit | std::ifstream::badbit | std::ifstream::eofbit);
-    std::vector<uint8_t> bytes(file.tellg());
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
-
-    if (bytes[0] != 'R' || bytes[1] != 'I' || bytes[2] != 'F' || bytes[3] != 'F')
+    if (bytes.size() < 4 || bytes[0] != 'R' || bytes[1] != 'I' || bytes[2] != 'F' || bytes[3] != 'F')
         return std::unexpected("loading webp: invalid magic bytes");
-
-    // now the WebP is in the memory
 
     WebPDecoderConfig config;
     if (!WebPInitDecoderConfig(&config))

@@ -112,8 +112,9 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
         case IMAGE_FORMAT_SVG: CAIROSURFACE = SVG::createSurfaceFromData(data, size, additionalData.svgStylesheet); break;
-        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadGIF(data); break;
-        default: lastError = "Currently only PNG, AVIF, SVG and GIF images are supported for embedding"; return;
+        case IMAGE_FORMAT_WEBP:
+        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadAnimated(data, FORMAT); break;
+        default: lastError = "Currently only PNG, AVIF, SVG, WEBP and GIF images are supported for embedding"; return;
     }
 
     if (!CAIROSURFACE) {
@@ -158,8 +159,8 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
 #endif
         case IMAGE_FORMAT_JPEG: CAIROSURFACE = JPEG::createSurfaceFromJPEG(path); break;
         case IMAGE_FORMAT_SVG: CAIROSURFACE = SVG::createSurfaceFromSVG(path, size, additionalData.svgStylesheet); break;
-        case IMAGE_FORMAT_WEBP: CAIROSURFACE = WEBP::createSurfaceFromWEBP(path); break;
-        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadGIF(readFile(path)); break;
+        case IMAGE_FORMAT_WEBP:
+        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadAnimated(readFile(path), FORMAT); break;
         default: lastError = "internal error"; return;
     }
 
@@ -245,15 +246,32 @@ void Hyprgraphics::CImage::loadPixels(const SPixelBuffer& buffer) {
     loadSuccess = true;
 }
 
-std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadGIF(std::vector<uint8_t>&& data) {
+static std::expected<UP<IAnimationDecoder>, std::string> createDecoder(std::span<const uint8_t> data, eImageFormat format) {
+    if (format == IMAGE_FORMAT_WEBP)
+        return WEBP::CAnimDecoder::create(data);
+
+    return GIF::CDecoder::create(data);
+}
+
+std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadAnimated(std::vector<uint8_t>&& data, eImageFormat format) {
     m_animation            = makeUnique<SImageAnimation>();
     m_animation->ownedData = std::move(data);
 
-    return loadGIF(m_animation->ownedData);
+    return loadAnimated(m_animation->ownedData, format);
 }
 
-std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadGIF(std::span<const uint8_t> data) {
-    auto decoder = GIF::CDecoder::create(data);
+std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadAnimated(std::span<const uint8_t> data, eImageFormat format) {
+    // static webps keep using the regular decoder, which also works on big endian
+    if (format == IMAGE_FORMAT_WEBP && !WEBP::isAnimated(data)) {
+        auto surface = WEBP::createSurfaceFromWEBP(data);
+
+        // data might be owned by the animation
+        m_animation.reset();
+
+        return surface;
+    }
+
+    auto decoder = createDecoder(data, format);
     if (!decoder) {
         m_animation.reset();
         return std::unexpected(decoder.error());

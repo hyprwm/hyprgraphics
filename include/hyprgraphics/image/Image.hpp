@@ -81,7 +81,7 @@ namespace Hyprgraphics {
 
         Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface(); // the first frame for animated images
 
-        // Animated images (gif) decode their frames lazily, static images have a single frame: cairoSurface().
+        // Animated images (gif, webp) decode their frames lazily, static images have a single frame: cairoSurface().
         // Frames of animated images are newly allocated, and frame() moves nextFrame() to the one after it.
         size_t                                  frameCount();
         size_t                                  loopCount(); // how many times to play the animation, 0 means forever
@@ -98,8 +98,8 @@ namespace Hyprgraphics {
 
       private:
         void                                             loadPixels(const SPixelBuffer& buffer);
-        std::expected<cairo_surface_t*, std::string>     loadGIF(std::vector<uint8_t>&& data);
-        std::expected<cairo_surface_t*, std::string>     loadGIF(std::span<const uint8_t> data);
+        std::expected<cairo_surface_t*, std::string>     loadAnimated(std::vector<uint8_t>&& data, eImageFormat format); // gif or webp, may turn out static
+        std::expected<cairo_surface_t*, std::string>     loadAnimated(std::span<const uint8_t> data, eImageFormat format);
 
         std::string                                      lastError, filepath, mime;
         Hyprutils::Math::Vector2D                        m_svgSize;
