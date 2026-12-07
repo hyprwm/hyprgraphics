@@ -103,7 +103,8 @@ static uint32_t pixelAt(const CSharedPointer<CCairoSurface>& surface, int x, int
 // 1: green top left quarter, disposed to background, 200ms
 // 2: bottom right quarter, top half blue and bottom half yellow, interlaced, disposed to previous, 300ms
 // 3: transparent except for a white top right pixel from a local color map, 0ms which plays as 100ms
-static int testGif() {
+// hyprland-animated.webp is the same, converted with gif2webp
+static int testAnimation(const std::string& path) {
     int                ret = 0;
 
     constexpr uint32_t RED = 0xFFFF0000, GREEN = 0xFF00FF00, BLUE = 0xFF0000FF, YELLOW = 0xFFFFFF00, WHITE = 0xFFFFFFFF, CLEAR = 0;
@@ -132,7 +133,7 @@ static int testGif() {
         EXPECT(pixelAt(frame->surface, 15, 0), EXPECTED[i].topRight);
     };
 
-    CImage image("./resource/images/hyprland.gif");
+    CImage image(path);
 
     EXPECT(image.success(), true);
     EXPECT(image.frameCount(), 4);
@@ -153,28 +154,40 @@ static int testGif() {
 
     EXPECT(image.frame(4).has_value(), false);
 
-    auto   buffer = getImageBuffer("./resource/images/hyprland.gif");
+    auto   buffer = getImageBuffer(path);
     CImage fromBuffer(buffer);
 
     EXPECT(fromBuffer.frameCount(), 4);
     CHECK_FRAME(2, fromBuffer.frame(2));
 
-    // static images are a single frame
+    // resources keep the image around for playback
+    CAsyncResourceGatherer               gatherer;
+    auto                                 imageResource = makeAtomicShared<CImageResource>(path);
+    CAtomicSharedPointer<IAsyncResource> resource(imageResource);
+
+    gatherer.enqueue(resource);
+    gatherer.await(resource);
+
+    EXPECT(imageResource->image() && imageResource->image()->frameCount() == 4, true);
+
+    return ret;
+}
+
+// static images are a single frame
+static int testStaticFrames() {
+    int    ret = 0;
+
     CImage png("./resource/images/hyprland.png");
 
     EXPECT(png.frameCount(), 1);
     EXPECT(png.frame(0)->surface == png.cairoSurface(), true);
     EXPECT(png.frame(1).has_value(), false);
 
-    // resources keep the image around for playback
-    CAsyncResourceGatherer               gatherer;
-    auto                                 gifResource = makeAtomicShared<CImageResource>("./resource/images/hyprland.gif");
-    CAtomicSharedPointer<IAsyncResource> resource(gifResource);
+    auto   buffer = getImageBuffer("./resource/images/hyprland.webp");
+    CImage webp(buffer);
 
-    gatherer.enqueue(resource);
-    gatherer.await(resource);
-
-    EXPECT(gifResource->image() && gifResource->image()->frameCount() == 4, true);
+    EXPECT(webp.success(), true);
+    EXPECT(webp.frameCount(), 1);
 
     return ret;
 }
@@ -211,7 +224,9 @@ int main(int argc, char** argv, char** envp) {
     EXPECT(svgColor(std::nullopt), 0xFF000000);
     EXPECT(svgColor(".ColorScheme-Text { color: #ff0000 !important; }"), 0xFFFF0000);
 
-    EXPECT(testGif(), 0);
+    EXPECT(testAnimation("./resource/images/hyprland.gif"), 0);
+    EXPECT(testAnimation("./resource/images/hyprland-animated.webp"), 0);
+    EXPECT(testStaticFrames(), 0);
 
     return ret;
 }
