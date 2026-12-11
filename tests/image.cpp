@@ -24,7 +24,7 @@ static bool tryLoadImageFromFile(const std::string& path) {
         return false;
     }
 
-    std::println("Loaded {} successfully: Image is {}x{} of type {}", path, image.cairoSurface()->size().x, image.cairoSurface()->size().y, image.getMime());
+    std::println("Loaded {} successfully: Image is {}x{} of type {}", path, image.buffer()->size().x, image.buffer()->size().y, image.getMime());
 
     const auto TEST_DIR = std::filesystem::current_path().string() + "/test_output";
 
@@ -47,7 +47,7 @@ static bool tryLoadImageFromBuffer(const std::span<uint8_t>& data, eImageFormat 
         return false;
     }
 
-    std::println("Loaded embedded Image successfully: Image is {}x{} of type {}", image.cairoSurface()->size().x, image.cairoSurface()->size().y, image.getMime());
+    std::println("Loaded embedded Image successfully: Image is {}x{} of type {}", image.buffer()->size().x, image.buffer()->size().y, image.getMime());
 
     const auto TEST_DIR = std::filesystem::current_path().string() + "/test_output";
 
@@ -90,12 +90,11 @@ static uint32_t svgColor(const std::optional<std::string>& stylesheet) {
         return 0;
     }
 
-    cairo_surface_flush(image.cairoSurface()->cairo());
-    return *reinterpret_cast<uint32_t*>(image.cairoSurface()->data());
+    return *reinterpret_cast<uint32_t*>(image.buffer()->data().data());
 }
 
-static uint32_t pixelAt(const CSharedPointer<CCairoSurface>& surface, int x, int y) {
-    return *reinterpret_cast<const uint32_t*>(surface->data() + (y * surface->stride()) + (x * 4));
+static uint32_t pixelAt(const CSharedPointer<CPixelBuffer>& buffer, int x, int y) {
+    return *reinterpret_cast<const uint32_t*>(buffer->data().data() + (y * buffer->stride()) + (x * 4));
 }
 
 // hyprland.gif is 16x16, with 4 frames and 3 repeats:
@@ -127,10 +126,13 @@ static int testAnimation(const std::string& path) {
             return;
 
         EXPECT(frame->duration.count(), EXPECTED[i].duration.count());
-        EXPECT(pixelAt(frame->surface, 0, 0), EXPECTED[i].topLeft);
-        EXPECT(pixelAt(frame->surface, 12, 9), EXPECTED[i].bottomRightTop);
-        EXPECT(pixelAt(frame->surface, 12, 12), EXPECTED[i].bottomRightBottom);
-        EXPECT(pixelAt(frame->surface, 15, 0), EXPECTED[i].topRight);
+        EXPECT(pixelAt(frame->buffer, 0, 0), EXPECTED[i].topLeft);
+        EXPECT(pixelAt(frame->buffer, 12, 9), EXPECTED[i].bottomRightTop);
+        EXPECT(pixelAt(frame->buffer, 12, 12), EXPECTED[i].bottomRightBottom);
+        EXPECT(pixelAt(frame->buffer, 15, 0), EXPECTED[i].topRight);
+
+        // the surface wraps the frame's pixels
+        EXPECT(frame->surface->data() == frame->buffer->data().data(), true);
     };
 
     CImage image(path);
@@ -138,7 +140,7 @@ static int testAnimation(const std::string& path) {
     EXPECT(image.success(), true);
     EXPECT(image.frameCount(), 4);
     EXPECT(image.loopCount(), 4);
-    EXPECT(pixelAt(image.cairoSurface(), 0, 0), RED);
+    EXPECT(pixelAt(image.buffer(), 0, 0), RED);
 
     for (size_t i = 0; i < 4; ++i) {
         CHECK_FRAME(i, image.nextFrame());
@@ -180,6 +182,7 @@ static int testStaticFrames() {
     CImage png("./resource/images/hyprland.png");
 
     EXPECT(png.frameCount(), 1);
+    EXPECT(png.frame(0)->buffer == png.buffer(), true);
     EXPECT(png.frame(0)->surface == png.cairoSurface(), true);
     EXPECT(png.frame(1).has_value(), false);
 
