@@ -134,7 +134,7 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
 #ifdef JXL_FOUND
-        case IMAGE_FORMAT_JXL: CAIROSURFACE = JXL::createSurfaceFromJXL(path); break;
+        case IMAGE_FORMAT_JXL: CAIROSURFACE = toSurface(JXL::decode(path)); break;
 #else
         case IMAGE_FORMAT_JXL: lastError = "hyprgraphics compiled without JXL support"; return;
 #endif
