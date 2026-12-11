@@ -41,6 +41,7 @@ namespace Hyprgraphics {
     struct SImageFrame {
         Hyprutils::Memory::CSharedPointer<CCairoSurface> surface;
         std::chrono::milliseconds                        duration{0}; // 0 for static images
+        Hyprutils::Memory::CSharedPointer<CPixelBuffer>  buffer{};
     };
 
     struct SImageAnimation;
@@ -54,6 +55,7 @@ namespace Hyprgraphics {
         // The data has to stay alive for as long as the CImage, and anything obtained from it.
         explicit CImage(const SPixelBufferView& buffer);
         CImage(std::vector<uint8_t>&& data, const Hyprutils::Math::Vector2D& size, ePixelFormat format, size_t stride = 0 /* tightly packed */);
+        explicit CImage(Hyprutils::Memory::CSharedPointer<CPixelBuffer> buffer);
         ~CImage();
 
         CImage(const CImage&)            = delete;
@@ -65,9 +67,10 @@ namespace Hyprgraphics {
         std::string                                      getError();
         std::string                                      getMime();
 
-        Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface(); // the first frame for animated images
+        Hyprutils::Memory::CSharedPointer<CPixelBuffer>  buffer();       // the first frame for animated images
+        Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface(); // shares buffer()'s memory for ARGB8888 and XRGB8888, a copy otherwise
 
-        // Animated images (gif, webp) decode their frames lazily, static images have a single frame: cairoSurface().
+        // Animated images (gif, webp) decode their frames lazily, static images have a single frame: buffer().
         // Frames of animated images are newly allocated, and frame() moves nextFrame() to the one after it.
         size_t                                  frameCount();
         size_t                                  loopCount(); // how many times to play the animation, 0 means forever
@@ -76,6 +79,7 @@ namespace Hyprgraphics {
         void                                    rewind();
 
         // JPEG and BMP have no alpha, transparent pixels are blended onto black.
+        // Uses cairoSurface() once it exists, as it could've been drawn on, and buffer() otherwise.
         // An existing file is overwritten, and left incomplete if encoding fails midway.
         std::expected<void, std::string>                 save(const std::string& path, eImageFormat format, const SImageEncodeOptions& options = {});
         std::expected<std::vector<uint8_t>, std::string> encode(eImageFormat format, const SImageEncodeOptions& options = {});
