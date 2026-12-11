@@ -41,12 +41,15 @@ static std::vector<uint8_t> readFile(const std::string& path) {
     return data;
 }
 
-// TODO: drop once every decoder produces pixel buffers
-static std::expected<cairo_surface_t*, std::string> toSurface(std::expected<SP<CPixelBuffer>, std::string>&& pixels) {
-    if (!pixels)
-        return std::unexpected(pixels.error());
+// prefer the surface, it could've been drawn on
+static SPixelView encodableView(const SP<CCairoSurface>& surface, CPixelBuffer& pixels, bool hasAlpha) {
+    if (surface)
+        return viewOf(*surface, hasAlpha);
 
-    return surfaceOf(*pixels);
+    auto view     = viewOf(pixels);
+    view.hasAlpha = hasAlpha;
+
+    return view;
 }
 
 using EncodeFn = std::expected<void, std::string> (*)(const SPixelView&, const SImageEncodeOptions&, const EncodeSink&);
@@ -83,33 +86,22 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
         return;
     }
 
-    std::expected<cairo_surface_t*, std::string> CAIROSURFACE;
+    std::expected<SP<CPixelBuffer>, std::string> PIXELS;
 
     switch (FORMAT) {
-        case IMAGE_FORMAT_PNG: CAIROSURFACE = toSurface(PNG::decode(data)); break;
+        case IMAGE_FORMAT_PNG: PIXELS = PNG::decode(data); break;
 #ifdef HEIF_FOUND
-        case IMAGE_FORMAT_AVIF: CAIROSURFACE = toSurface(AVIF::decode(data)); break;
+        case IMAGE_FORMAT_AVIF: PIXELS = AVIF::decode(data); break;
 #else
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
-        case IMAGE_FORMAT_SVG: CAIROSURFACE = toSurface(SVG::decode(data, size, additionalData.svgStylesheet)); break;
+        case IMAGE_FORMAT_SVG: PIXELS = SVG::decode(data, size, additionalData.svgStylesheet); break;
         case IMAGE_FORMAT_WEBP:
-        case IMAGE_FORMAT_GIF: CAIROSURFACE = toSurface(loadAnimated(data, FORMAT)); break;
+        case IMAGE_FORMAT_GIF: PIXELS = loadAnimated(data, FORMAT); break;
         default: lastError = "Currently only PNG, AVIF, SVG, WEBP and GIF images are supported for embedding"; return;
     }
 
-    if (!CAIROSURFACE) {
-        lastError = CAIROSURFACE.error();
-        return;
-    }
-
-    if (const auto STATUS = cairo_surface_status(*CAIROSURFACE); STATUS != CAIRO_STATUS_SUCCESS) {
-        lastError = std::format("Could not create surface: {}", cairo_status_to_string(STATUS));
-        return;
-    }
-
-    loadSuccess   = true;
-    pCairoSurface = makeShared<CCairoSurface>(CAIROSURFACE.value());
+    loadPixels(PIXELS);
 }
 
 Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, const SImageAdditionalData& additionalData) : filepath(path), m_svgSize(size) {
@@ -121,43 +113,35 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
         return;
     }
 
-    std::expected<cairo_surface_t*, std::string> CAIROSURFACE;
+    std::expected<SP<CPixelBuffer>, std::string> PIXELS;
 
     mime = mimeOf(FORMAT);
 
     switch (FORMAT) {
-        case IMAGE_FORMAT_PNG: CAIROSURFACE = toSurface(PNG::decode(path)); break;
-        case IMAGE_FORMAT_BMP: CAIROSURFACE = toSurface(BMP::decode(path)); break;
+        case IMAGE_FORMAT_PNG: PIXELS = PNG::decode(path); break;
+        case IMAGE_FORMAT_BMP: PIXELS = BMP::decode(path); break;
 #ifdef HEIF_FOUND
-        case IMAGE_FORMAT_AVIF: CAIROSURFACE = toSurface(AVIF::decode(path)); break;
+        case IMAGE_FORMAT_AVIF: PIXELS = AVIF::decode(path); break;
 #else
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
 #ifdef JXL_FOUND
-        case IMAGE_FORMAT_JXL: CAIROSURFACE = toSurface(JXL::decode(path)); break;
+        case IMAGE_FORMAT_JXL: PIXELS = JXL::decode(path); break;
 #else
         case IMAGE_FORMAT_JXL: lastError = "hyprgraphics compiled without JXL support"; return;
 #endif
-        case IMAGE_FORMAT_JPEG: CAIROSURFACE = toSurface(JPEG::decode(path)); break;
-        case IMAGE_FORMAT_SVG: CAIROSURFACE = toSurface(SVG::decode(path, size, additionalData.svgStylesheet)); break;
+        case IMAGE_FORMAT_JPEG: PIXELS = JPEG::decode(path); break;
+        case IMAGE_FORMAT_SVG: PIXELS = SVG::decode(path, size, additionalData.svgStylesheet); break;
         case IMAGE_FORMAT_WEBP:
-        case IMAGE_FORMAT_GIF: CAIROSURFACE = toSurface(loadAnimated(readFile(path), FORMAT)); break;
+        case IMAGE_FORMAT_GIF: PIXELS = loadAnimated(readFile(path), FORMAT); break;
         default: lastError = "internal error"; return;
     }
 
-    if (!CAIROSURFACE) {
-        lastError = CAIROSURFACE.error();
-        return;
-    }
+    loadPixels(PIXELS);
 
-    if (const auto STATUS = cairo_surface_status(*CAIROSURFACE); STATUS != CAIRO_STATUS_SUCCESS) {
-        lastError = std::format("Could not create surface: {}", cairo_status_to_string(STATUS));
-        return;
-    }
-
-    imageHasAlpha = FORMAT != IMAGE_FORMAT_JPEG && FORMAT != IMAGE_FORMAT_BMP;
-    loadSuccess   = true;
-    pCairoSurface = makeShared<CCairoSurface>(CAIROSURFACE.value());
+    // decoded as opaque ARGB8888
+    if (FORMAT == IMAGE_FORMAT_JPEG || FORMAT == IMAGE_FORMAT_BMP)
+        imageHasAlpha = false;
 }
 
 Hyprgraphics::CImage::CImage(const SPixelBufferView& buffer) {
@@ -268,8 +252,7 @@ std::expected<void, std::string> Hyprgraphics::CImage::save(const std::string& p
     if (!ENCODER)
         return std::unexpected(ENCODER.error());
 
-    // prefer the surface, it could've been drawn on
-    const auto    VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(*m_pixels);
+    const auto    VIEW = encodableView(pCairoSurface, *m_pixels, imageHasAlpha);
 
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file.good())
@@ -298,7 +281,7 @@ std::expected<std::vector<uint8_t>, std::string> Hyprgraphics::CImage::encode(eI
     if (!ENCODER)
         return std::unexpected(ENCODER.error());
 
-    const auto           VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(*m_pixels);
+    const auto           VIEW = encodableView(pCairoSurface, *m_pixels, imageHasAlpha);
     std::vector<uint8_t> result;
 
     const auto           RESULT = (*ENCODER)(VIEW, options, [&result](std::span<const uint8_t> data) {
