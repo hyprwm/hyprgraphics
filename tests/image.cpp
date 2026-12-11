@@ -12,6 +12,9 @@
 #include <hyprutils/memory/Atomic.hpp>
 #include "shared.hpp"
 
+// still covers the deprecated cairo surfaces
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 using namespace Hyprgraphics;
 using namespace Hyprutils::Memory;
 using namespace std::chrono_literals;

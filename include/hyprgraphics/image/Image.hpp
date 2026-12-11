@@ -39,7 +39,7 @@ namespace Hyprgraphics {
     };
 
     struct SImageFrame {
-        Hyprutils::Memory::CSharedPointer<CCairoSurface> surface;
+        Hyprutils::Memory::CSharedPointer<CCairoSurface> surface;     // deprecated, use buffer
         std::chrono::milliseconds                        duration{0}; // 0 for static images
         Hyprutils::Memory::CSharedPointer<CPixelBuffer>  buffer{};
     };
@@ -62,13 +62,15 @@ namespace Hyprgraphics {
         CImage& operator=(const CImage&) = delete;
 
         //
-        bool                                             success();
-        bool                                             hasAlpha();
-        std::string                                      getError();
-        std::string                                      getMime();
+        bool                                            success();
+        bool                                            hasAlpha();
+        std::string                                     getError();
+        std::string                                     getMime();
 
-        Hyprutils::Memory::CSharedPointer<CPixelBuffer>  buffer();       // the first frame for animated images
-        Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface(); // shares buffer()'s memory for ARGB8888 and XRGB8888, a copy otherwise
+        Hyprutils::Memory::CSharedPointer<CPixelBuffer> buffer(); // the first frame for animated images
+
+        // Shares buffer()'s memory for ARGB8888 and XRGB8888, and is a copy otherwise.
+        [[deprecated("use buffer()")]] Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface();
 
         // Animated images (gif, webp) decode their frames lazily, static images have a single frame: buffer().
         // Frames of animated images are newly allocated, and frame() moves nextFrame() to the one after it.

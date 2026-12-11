@@ -324,7 +324,10 @@ std::expected<SImageFrame, std::string> Hyprgraphics::CImage::frame(size_t i) {
         if (i != 0)
             return std::unexpected("frame out of range");
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
         return SImageFrame{.surface = cairoSurface(), .duration = 0ms, .buffer = m_pixels};
+#pragma GCC diagnostic pop
     }
 
     const auto PIXELS = m_animation->decoder->decode(i);
