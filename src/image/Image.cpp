@@ -88,7 +88,7 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
     switch (FORMAT) {
         case IMAGE_FORMAT_PNG: CAIROSURFACE = toSurface(PNG::decode(data)); break;
 #ifdef HEIF_FOUND
-        case IMAGE_FORMAT_AVIF: CAIROSURFACE = AVIF::createSurfaceFromAvif(data); break;
+        case IMAGE_FORMAT_AVIF: CAIROSURFACE = toSurface(AVIF::decode(data)); break;
 #else
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
@@ -129,7 +129,7 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
         case IMAGE_FORMAT_PNG: CAIROSURFACE = toSurface(PNG::decode(path)); break;
         case IMAGE_FORMAT_BMP: CAIROSURFACE = toSurface(BMP::decode(path)); break;
 #ifdef HEIF_FOUND
-        case IMAGE_FORMAT_AVIF: CAIROSURFACE = AVIF::createSurfaceFromAvif(path); break;
+        case IMAGE_FORMAT_AVIF: CAIROSURFACE = toSurface(AVIF::decode(path)); break;
 #else
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
