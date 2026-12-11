@@ -92,7 +92,7 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
 #else
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
-        case IMAGE_FORMAT_SVG: CAIROSURFACE = SVG::createSurfaceFromData(data, size, additionalData.svgStylesheet); break;
+        case IMAGE_FORMAT_SVG: CAIROSURFACE = toSurface(SVG::decode(data, size, additionalData.svgStylesheet)); break;
         case IMAGE_FORMAT_WEBP:
         case IMAGE_FORMAT_GIF: CAIROSURFACE = loadAnimated(data, FORMAT); break;
         default: lastError = "Currently only PNG, AVIF, SVG, WEBP and GIF images are supported for embedding"; return;
@@ -139,7 +139,7 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
         case IMAGE_FORMAT_JXL: lastError = "hyprgraphics compiled without JXL support"; return;
 #endif
         case IMAGE_FORMAT_JPEG: CAIROSURFACE = toSurface(JPEG::decode(path)); break;
-        case IMAGE_FORMAT_SVG: CAIROSURFACE = SVG::createSurfaceFromSVG(path, size, additionalData.svgStylesheet); break;
+        case IMAGE_FORMAT_SVG: CAIROSURFACE = toSurface(SVG::decode(path, size, additionalData.svgStylesheet)); break;
         case IMAGE_FORMAT_WEBP:
         case IMAGE_FORMAT_GIF: CAIROSURFACE = loadAnimated(readFile(path), FORMAT); break;
         default: lastError = "internal error"; return;
