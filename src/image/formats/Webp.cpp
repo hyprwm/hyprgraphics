@@ -20,7 +20,7 @@ bool WEBP::isAnimated(std::span<const uint8_t> data) {
     return WebPGetFeatures(data.data(), data.size(), &features) == VP8_STATUS_OK && features.has_animation;
 }
 
-std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(std::span<const uint8_t> bytes) {
+std::expected<SP<CPixelBuffer>, std::string> WEBP::decode(std::span<const uint8_t> bytes) {
 
     if (bytes.size() < 4 || bytes[0] != 'R' || bytes[1] != 'I' || bytes[2] != 'F' || bytes[3] != 'F')
         return std::unexpected("loading webp: invalid magic bytes");
@@ -35,11 +35,9 @@ std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(std::sp
     const auto HEIGHT = config.input.height;
     const auto WIDTH  = config.input.width;
 
-    auto       cairoSurface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, WIDTH, HEIGHT);
-    if (cairo_surface_status(cairoSurface) != CAIRO_STATUS_SUCCESS) {
-        cairo_surface_destroy(cairoSurface);
-        return std::unexpected("loading webp: cairo failed");
-    }
+    auto       pixels = CPixelBuffer::create({sc<double>(WIDTH), sc<double>(HEIGHT)});
+    if (!pixels)
+        return std::unexpected("loading webp: " + pixels.error());
 
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     config.output.colorspace = MODE_bgrA;
@@ -47,13 +45,12 @@ std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(std::sp
     config.output.colorspace = MODE_Argb;
 #endif
 
-    const auto CAIRODATA   = cairo_image_surface_get_data(cairoSurface);
-    const auto CAIROSTRIDE = cairo_image_surface_get_stride(cairoSurface);
+    const auto STRIDE = (*pixels)->stride();
 
     config.options.no_fancy_upsampling = 1;
-    config.output.u.RGBA.rgba          = CAIRODATA;
-    config.output.u.RGBA.stride        = CAIROSTRIDE;
-    config.output.u.RGBA.size          = static_cast<size_t>(CAIROSTRIDE * HEIGHT);
+    config.output.u.RGBA.rgba          = (*pixels)->data().data();
+    config.output.u.RGBA.stride        = sc<int>(STRIDE);
+    config.output.u.RGBA.size          = STRIDE * HEIGHT;
     config.output.is_external_memory   = 1;
     config.output.width                = WIDTH;
     config.output.height               = HEIGHT;
@@ -61,11 +58,9 @@ std::expected<cairo_surface_t*, std::string> WEBP::createSurfaceFromWEBP(std::sp
     if (WebPDecode(bytes.data(), bytes.size(), &config) != VP8_STATUS_OK)
         return std::unexpected("loading webp: webp decode failed");
 
-    cairo_surface_mark_dirty(cairoSurface);
-
     WebPFreeDecBuffer(&config.output);
 
-    return cairoSurface;
+    return pixels;
 }
 
 static int writeWebP(const uint8_t* data, size_t size, const WebPPicture* picture) {
