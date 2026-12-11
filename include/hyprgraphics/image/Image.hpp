@@ -9,6 +9,7 @@
 #include <vector>
 #include <cairo/cairo.h>
 #include "../cairo/CairoSurface.hpp"
+#include "PixelBuffer.hpp"
 #include <hyprutils/memory/SharedPtr.hpp>
 #include <hyprutils/memory/UniquePtr.hpp>
 
@@ -25,22 +26,6 @@ namespace Hyprgraphics {
 
         IMAGE_FORMAT_ERROR,
         IMAGE_FORMAT_AUTO, // take an educated guess
-    };
-
-    // DRM fourcc naming, little endian. Alpha is premultiplied.
-    enum ePixelFormat : uint8_t {
-        PIXEL_FORMAT_ARGB8888, // bytes: B G R A
-        PIXEL_FORMAT_XRGB8888, // bytes: B G R X
-        PIXEL_FORMAT_ABGR8888, // bytes: R G B A
-        PIXEL_FORMAT_XBGR8888, // bytes: R G B X
-    };
-
-    struct SPixelBuffer {
-        // Not copied: has to stay alive for as long as the CImage, and any cairoSurface() obtained from it.
-        std::span<const uint8_t>  data;
-        Hyprutils::Math::Vector2D size;
-        size_t                    stride = 0; // in bytes, 0 means tightly packed
-        ePixelFormat              format = PIXEL_FORMAT_ARGB8888;
     };
 
     struct SImageEncodeOptions {
@@ -66,7 +51,8 @@ namespace Hyprgraphics {
         // The data has to stay alive for as long as the CImage if it's animated.
         CImage(std::span<const uint8_t>, eImageFormat format = IMAGE_FORMAT_AUTO, const Hyprutils::Math::Vector2D& size = {} /* Ignored if not svg */,
                const SImageAdditionalData& additionalData = {});
-        explicit CImage(const SPixelBuffer& buffer);
+        // The data has to stay alive for as long as the CImage, and anything obtained from it.
+        explicit CImage(const SPixelBufferView& buffer);
         CImage(std::vector<uint8_t>&& data, const Hyprutils::Math::Vector2D& size, ePixelFormat format, size_t stride = 0 /* tightly packed */);
         ~CImage();
 
@@ -97,14 +83,14 @@ namespace Hyprgraphics {
         static bool                                      isImageFile(const std::string& path);
 
       private:
-        void                                             loadPixels(const SPixelBuffer& buffer);
+        void                                             loadPixels(const SPixelBufferView& buffer);
         std::expected<cairo_surface_t*, std::string>     loadAnimated(std::vector<uint8_t>&& data, eImageFormat format); // gif or webp, may turn out static
         std::expected<cairo_surface_t*, std::string>     loadAnimated(std::span<const uint8_t> data, eImageFormat format);
 
         std::string                                      lastError, filepath, mime;
         Hyprutils::Math::Vector2D                        m_svgSize;
         Hyprutils::Memory::CSharedPointer<CCairoSurface> pCairoSurface;
-        SPixelBuffer                                     m_pixels;
+        Hyprutils::Memory::CSharedPointer<CPixelBuffer>  m_pixels;
         std::vector<uint8_t>                             m_ownedPixels;
         bool                                             imageHasAlpha = true, loadSuccess = false;
 

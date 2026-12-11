@@ -137,7 +137,7 @@ static bool encodesAtQuality(eImageFormat format, float quality) {
     return CImage({.data = PIXELS, .size = {67, 45}}).encode(format, {.quality = quality}).has_value();
 }
 
-static bool loadsRaw(const SPixelBuffer& buffer) {
+static bool loadsRaw(const SPixelBufferView& buffer) {
     return CImage(buffer).success();
 }
 
