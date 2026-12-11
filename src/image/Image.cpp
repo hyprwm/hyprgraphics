@@ -138,7 +138,7 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
 #else
         case IMAGE_FORMAT_JXL: lastError = "hyprgraphics compiled without JXL support"; return;
 #endif
-        case IMAGE_FORMAT_JPEG: CAIROSURFACE = JPEG::createSurfaceFromJPEG(path); break;
+        case IMAGE_FORMAT_JPEG: CAIROSURFACE = toSurface(JPEG::decode(path)); break;
         case IMAGE_FORMAT_SVG: CAIROSURFACE = SVG::createSurfaceFromSVG(path, size, additionalData.svgStylesheet); break;
         case IMAGE_FORMAT_WEBP:
         case IMAGE_FORMAT_GIF: CAIROSURFACE = loadAnimated(readFile(path), FORMAT); break;
