@@ -83,15 +83,17 @@ namespace Hyprgraphics {
         static bool                                      isImageFile(const std::string& path);
 
       private:
-        void                                             loadPixels(const std::expected<Hyprutils::Memory::CSharedPointer<CPixelBuffer>, std::string>& pixels);
-        std::expected<cairo_surface_t*, std::string>     loadAnimated(std::vector<uint8_t>&& data, eImageFormat format); // gif or webp, may turn out static
-        std::expected<cairo_surface_t*, std::string>     loadAnimated(std::span<const uint8_t> data, eImageFormat format);
+        void loadPixels(const std::expected<Hyprutils::Memory::CSharedPointer<CPixelBuffer>, std::string>& pixels);
 
-        std::string                                      lastError, filepath, mime;
-        Hyprutils::Math::Vector2D                        m_svgSize;
-        Hyprutils::Memory::CSharedPointer<CCairoSurface> pCairoSurface;
-        Hyprutils::Memory::CSharedPointer<CPixelBuffer>  m_pixels;
-        bool                                             imageHasAlpha = true, loadSuccess = false;
+        // gif or webp, may turn out static
+        std::expected<Hyprutils::Memory::CSharedPointer<CPixelBuffer>, std::string> loadAnimated(std::vector<uint8_t>&& data, eImageFormat format);
+        std::expected<Hyprutils::Memory::CSharedPointer<CPixelBuffer>, std::string> loadAnimated(std::span<const uint8_t> data, eImageFormat format);
+
+        std::string                                                                 lastError, filepath, mime;
+        Hyprutils::Math::Vector2D                                                   m_svgSize;
+        Hyprutils::Memory::CSharedPointer<CCairoSurface>                            pCairoSurface;
+        Hyprutils::Memory::CSharedPointer<CPixelBuffer>                             m_pixels;
+        bool                                                                        imageHasAlpha = true, loadSuccess = false;
 
         // nullptr for static images
         Hyprutils::Memory::CUniquePointer<SImageAnimation> m_animation;

@@ -94,7 +94,7 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
 #endif
         case IMAGE_FORMAT_SVG: CAIROSURFACE = toSurface(SVG::decode(data, size, additionalData.svgStylesheet)); break;
         case IMAGE_FORMAT_WEBP:
-        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadAnimated(data, FORMAT); break;
+        case IMAGE_FORMAT_GIF: CAIROSURFACE = toSurface(loadAnimated(data, FORMAT)); break;
         default: lastError = "Currently only PNG, AVIF, SVG, WEBP and GIF images are supported for embedding"; return;
     }
 
@@ -141,7 +141,7 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
         case IMAGE_FORMAT_JPEG: CAIROSURFACE = toSurface(JPEG::decode(path)); break;
         case IMAGE_FORMAT_SVG: CAIROSURFACE = toSurface(SVG::decode(path, size, additionalData.svgStylesheet)); break;
         case IMAGE_FORMAT_WEBP:
-        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadAnimated(readFile(path), FORMAT); break;
+        case IMAGE_FORMAT_GIF: CAIROSURFACE = toSurface(loadAnimated(readFile(path), FORMAT)); break;
         default: lastError = "internal error"; return;
     }
 
@@ -186,22 +186,22 @@ static std::expected<UP<IAnimationDecoder>, std::string> createDecoder(std::span
     return GIF::CDecoder::create(data);
 }
 
-std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadAnimated(std::vector<uint8_t>&& data, eImageFormat format) {
+std::expected<SP<CPixelBuffer>, std::string> Hyprgraphics::CImage::loadAnimated(std::vector<uint8_t>&& data, eImageFormat format) {
     m_animation            = makeUnique<SImageAnimation>();
     m_animation->ownedData = std::move(data);
 
     return loadAnimated(m_animation->ownedData, format);
 }
 
-std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadAnimated(std::span<const uint8_t> data, eImageFormat format) {
+std::expected<SP<CPixelBuffer>, std::string> Hyprgraphics::CImage::loadAnimated(std::span<const uint8_t> data, eImageFormat format) {
     // static webps don't need the animation decoder
     if (format == IMAGE_FORMAT_WEBP && !WEBP::isAnimated(data)) {
-        auto surface = toSurface(WEBP::decode(data));
+        auto pixels = WEBP::decode(data);
 
         // data might be owned by the animation
         m_animation.reset();
 
-        return surface;
+        return pixels;
     }
 
     auto decoder = createDecoder(data, format);
@@ -331,13 +331,13 @@ std::expected<SImageFrame, std::string> Hyprgraphics::CImage::frame(size_t i) {
         return SImageFrame{.surface = cairoSurface(), .duration = 0ms};
     }
 
-    const auto SURFACE = m_animation->decoder->decode(i);
-    if (!SURFACE)
-        return std::unexpected(SURFACE.error());
+    const auto PIXELS = m_animation->decoder->decode(i);
+    if (!PIXELS)
+        return std::unexpected(PIXELS.error());
 
     m_animation->next = (i + 1) % frameCount();
 
-    return SImageFrame{.surface = makeShared<CCairoSurface>(*SURFACE), .duration = m_animation->decoder->duration(i)};
+    return SImageFrame{.surface = makeShared<CCairoSurface>(surfaceOf(*PIXELS)), .duration = m_animation->decoder->duration(i)};
 }
 
 std::expected<SImageFrame, std::string> Hyprgraphics::CImage::nextFrame() {

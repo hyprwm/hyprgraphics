@@ -186,7 +186,7 @@ void CAnimDecoder::reset() {
     m_next   = 0;
 }
 
-std::expected<cairo_surface_t*, std::string> CAnimDecoder::decode(size_t frame) {
+std::expected<SP<CPixelBuffer>, std::string> CAnimDecoder::decode(size_t frame) {
     if (frame >= m_durations.size())
         return std::unexpected("decoding webp: frame out of range");
 
@@ -204,21 +204,12 @@ std::expected<cairo_surface_t*, std::string> CAnimDecoder::decode(size_t frame) 
         ++m_next;
     }
 
-    auto* surface = copyPixels({
-        .data     = m_canvas,
-        .width    = m_width,
-        .height   = m_height,
-        .stride   = m_width * BYTES_PER_PIXEL,
-        .order    = CHANNEL_ORDER_BGR,
-        .hasAlpha = true,
-    });
+    auto pixels = CPixelBuffer::create({m_canvas, m_canvas + (m_width * m_height * BYTES_PER_PIXEL)}, size(), PIXEL_FORMAT_ARGB8888);
 
-    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-        cairo_surface_destroy(surface);
-        return std::unexpected("decoding webp: cairo failed");
-    }
+    if (!pixels)
+        return std::unexpected("decoding webp: " + pixels.error());
 
-    return surface;
+    return pixels;
 }
 
 Hyprutils::Math::Vector2D CAnimDecoder::size() const {
