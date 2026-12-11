@@ -41,32 +41,6 @@ static std::vector<uint8_t> readFile(const std::string& path) {
     return data;
 }
 
-static SPixelView viewOf(CPixelBuffer& buffer) {
-    return {
-        .data     = buffer.data().data(),
-        .width    = sc<size_t>(buffer.size().x),
-        .height   = sc<size_t>(buffer.size().y),
-        .stride   = buffer.stride(),
-        .order    = pixelFormatOrder(buffer.format()),
-        .hasAlpha = buffer.hasAlpha(),
-    };
-}
-
-static SPixelView viewOf(CCairoSurface& surface, bool hasAlpha) {
-    cairo_surface_flush(surface.cairo());
-
-    const auto SIZE = surface.size();
-
-    return {
-        .data     = surface.data(),
-        .width    = sc<size_t>(SIZE.x),
-        .height   = sc<size_t>(SIZE.y),
-        .stride   = sc<size_t>(surface.stride()),
-        .order    = CHANNEL_ORDER_BGR,
-        .hasAlpha = hasAlpha,
-    };
-}
-
 using EncodeFn = std::expected<void, std::string> (*)(const SPixelView&, const SImageEncodeOptions&, const EncodeSink&);
 
 static std::expected<EncodeFn, std::string> encoderFor(eImageFormat format) {
@@ -179,24 +153,14 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
 }
 
 Hyprgraphics::CImage::CImage(const SPixelBufferView& buffer) {
-    loadPixels(buffer);
+    loadPixels(CPixelBuffer::borrow(buffer));
 }
 
-Hyprgraphics::CImage::CImage(std::vector<uint8_t>&& data, const Vector2D& size, ePixelFormat format, size_t stride) : m_ownedPixels(std::move(data)) {
-    loadPixels({.data = m_ownedPixels, .size = size, .stride = stride, .format = format});
-
-    if (!pCairoSurface)
-        return;
-
-    // the surface can outlive us, so it has to own the pixels.
-    static cairo_user_data_key_t key;
-    auto*                        owned = new std::vector<uint8_t>(std::move(m_ownedPixels));
-
-    cairo_surface_set_user_data(pCairoSurface->cairo(), &key, owned, [](void* data) { delete sc<std::vector<uint8_t>*>(data); });
+Hyprgraphics::CImage::CImage(std::vector<uint8_t>&& data, const Vector2D& size, ePixelFormat format, size_t stride) {
+    loadPixels(CPixelBuffer::create(std::move(data), size, format, stride));
 }
 
-void Hyprgraphics::CImage::loadPixels(const SPixelBufferView& buffer) {
-    auto pixels = CPixelBuffer::borrow(buffer);
+void Hyprgraphics::CImage::loadPixels(const std::expected<SP<CPixelBuffer>, std::string>& pixels) {
     if (!pixels) {
         lastError = pixels.error();
         return;
@@ -204,18 +168,7 @@ void Hyprgraphics::CImage::loadPixels(const SPixelBufferView& buffer) {
 
     m_pixels      = *pixels;
     imageHasAlpha = m_pixels->hasAlpha();
-
-    if (auto* surface = wrapPixels(viewOf(*m_pixels)); surface) {
-        pCairoSurface = makeShared<CCairoSurface>(surface);
-
-        if (const auto STATUS = cairo_surface_status(surface); STATUS != CAIRO_STATUS_SUCCESS) {
-            lastError = std::format("Could not create surface: {}", cairo_status_to_string(STATUS));
-            pCairoSurface.reset();
-            return;
-        }
-    }
-
-    loadSuccess = true;
+    loadSuccess   = true;
 }
 
 static std::expected<UP<IAnimationDecoder>, std::string> createDecoder(std::span<const uint8_t> data, eImageFormat format) {
@@ -282,9 +235,8 @@ std::string Hyprgraphics::CImage::getError() {
 }
 
 Hyprutils::Memory::CSharedPointer<CCairoSurface> Hyprgraphics::CImage::cairoSurface() {
-    // RGB orders have no cairo equivalent, convert on demand
     if (!pCairoSurface && loadSuccess) {
-        auto surface = makeShared<CCairoSurface>(copyPixels(viewOf(*m_pixels)));
+        auto surface = makeShared<CCairoSurface>(surfaceOf(m_pixels));
 
         if (const auto STATUS = surface->status(); STATUS != CAIRO_STATUS_SUCCESS)
             lastError = std::format("Could not create surface: {}", cairo_status_to_string(sc<cairo_status_t>(STATUS)));

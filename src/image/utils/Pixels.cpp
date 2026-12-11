@@ -45,11 +45,53 @@ void Hyprgraphics::unpackPixels(const SPixelView& view, size_t x, size_t y, std:
     }
 }
 
-cairo_surface_t* Hyprgraphics::wrapPixels(const SPixelView& view) {
-    if (view.order != CHANNEL_ORDER_BGR)
-        return nullptr;
+SPixelView Hyprgraphics::viewOf(CPixelBuffer& buffer) {
+    return {
+        .data     = buffer.data().data(),
+        .width    = sc<size_t>(buffer.size().x),
+        .height   = sc<size_t>(buffer.size().y),
+        .stride   = buffer.stride(),
+        .order    = pixelFormatOrder(buffer.format()),
+        .hasAlpha = buffer.hasAlpha(),
+    };
+}
 
-    return cairo_image_surface_create_for_data(cc<uint8_t*>(view.data), cairoFormatOf(view), view.width, view.height, view.stride);
+SPixelView Hyprgraphics::viewOf(CCairoSurface& surface, bool hasAlpha) {
+    cairo_surface_flush(surface.cairo());
+
+    const auto SIZE = surface.size();
+
+    return {
+        .data     = surface.data(),
+        .width    = sc<size_t>(SIZE.x),
+        .height   = sc<size_t>(SIZE.y),
+        .stride   = sc<size_t>(surface.stride()),
+        .order    = CHANNEL_ORDER_BGR,
+        .hasAlpha = hasAlpha,
+    };
+}
+
+cairo_surface_t* Hyprgraphics::surfaceOf(const SP<CPixelBuffer>& buffer) {
+    const auto VIEW = viewOf(*buffer);
+
+    if (VIEW.order != CHANNEL_ORDER_BGR)
+        return copyPixels(VIEW);
+
+    auto* surface = cairo_image_surface_create_for_data(cc<uint8_t*>(VIEW.data), cairoFormatOf(VIEW), VIEW.width, VIEW.height, VIEW.stride);
+
+    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS)
+        return surface;
+
+    static cairo_user_data_key_t key;
+    auto*                        owner = new SP<CPixelBuffer>(buffer);
+
+    if (cairo_surface_set_user_data(surface, &key, owner, [](void* data) { delete sc<SP<CPixelBuffer>*>(data); }) != CAIRO_STATUS_SUCCESS) {
+        delete owner;
+        cairo_surface_destroy(surface);
+        return copyPixels(VIEW);
+    }
+
+    return surface;
 }
 
 cairo_surface_t* Hyprgraphics::copyPixels(const SPixelView& view) {
