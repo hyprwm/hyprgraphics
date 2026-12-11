@@ -194,9 +194,9 @@ std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadAnimated(
 }
 
 std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadAnimated(std::span<const uint8_t> data, eImageFormat format) {
-    // static webps keep using the regular decoder, which also works on big endian
+    // static webps don't need the animation decoder
     if (format == IMAGE_FORMAT_WEBP && !WEBP::isAnimated(data)) {
-        auto surface = WEBP::createSurfaceFromWEBP(data);
+        auto surface = toSurface(WEBP::decode(data));
 
         // data might be owned by the animation
         m_animation.reset();

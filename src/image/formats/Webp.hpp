@@ -15,9 +15,9 @@
 typedef struct WebPAnimDecoder WebPAnimDecoder;
 
 namespace WEBP {
-    bool                                         isAnimated(std::span<const uint8_t>);
-    std::expected<cairo_surface_t*, std::string> createSurfaceFromWEBP(std::span<const uint8_t>);
-    std::expected<void, std::string>             encode(const Hyprgraphics::SPixelView&, const Hyprgraphics::SImageEncodeOptions&, const Hyprgraphics::EncodeSink&);
+    bool                                                       isAnimated(std::span<const uint8_t>);
+    std::expected<SP<Hyprgraphics::CPixelBuffer>, std::string> decode(std::span<const uint8_t>);
+    std::expected<void, std::string>                           encode(const Hyprgraphics::SPixelView&, const Hyprgraphics::SImageEncodeOptions&, const Hyprgraphics::EncodeSink&);
 
     // Lazily decodes an animated webp, libwebp composites the frames.
     // The data is not copied, and has to outlive the decoder.
