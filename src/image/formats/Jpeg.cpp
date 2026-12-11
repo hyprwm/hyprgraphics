@@ -20,7 +20,7 @@ static void bailout(j_common_ptr _) {
     longjmp(bailoutBuf, 1);
 }
 
-std::expected<cairo_surface_t*, std::string> JPEG::createSurfaceFromJPEG(const std::string& path) {
+std::expected<SP<CPixelBuffer>, std::string> JPEG::decode(const std::string& path) {
 
     if (!std::filesystem::exists(path))
         return std::unexpected("loading jpeg: file doesn't exist");
@@ -61,26 +61,26 @@ std::expected<cairo_surface_t*, std::string> JPEG::createSurfaceFromJPEG(const s
     // decompress
     jpeg_start_decompress(&decompressStruct);
 
-    auto cairoSurface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, decompressStruct.output_width, decompressStruct.output_height);
+    auto pixels = CPixelBuffer::create({sc<double>(decompressStruct.output_width), sc<double>(decompressStruct.output_height)});
 
-    if (cairo_surface_status(cairoSurface) != CAIRO_STATUS_SUCCESS)
-        return std::unexpected("loading jpeg: cairo failed to create an image surface");
+    if (!pixels) {
+        jpeg_destroy_decompress(&decompressStruct);
+        return std::unexpected("loading jpeg: " + pixels.error());
+    }
 
-    const auto CAIRODATA   = cairo_image_surface_get_data(cairoSurface);
-    const auto CAIROSTRIDE = cairo_image_surface_get_stride(cairoSurface);
+    const auto DATA   = (*pixels)->data().data();
+    const auto STRIDE = (*pixels)->stride();
     JSAMPROW   rowRead;
 
     while (decompressStruct.output_scanline < decompressStruct.output_height) {
-        const auto PROW = CAIRODATA + (static_cast<size_t>(decompressStruct.output_scanline * CAIROSTRIDE));
-        rowRead         = PROW;
+        rowRead = DATA + (decompressStruct.output_scanline * STRIDE);
         jpeg_read_scanlines(&decompressStruct, &rowRead, 1);
     }
 
-    cairo_surface_mark_dirty(cairoSurface);
     jpeg_finish_decompress(&decompressStruct);
     jpeg_destroy_decompress(&decompressStruct);
 
-    return cairoSurface;
+    return pixels;
 }
 
 struct SCompressState {
