@@ -1,6 +1,7 @@
 #include <hyprgraphics/resource/resources/TextResource.hpp>
 #include <hyprutils/memory/Atomic.hpp>
 #include <hyprutils/memory/Casts.hpp>
+#include "../../image/utils/Pixels.hpp"
 
 #include <cairo/cairo.h>
 #include <pango/pangocairo.h>
@@ -87,7 +88,9 @@ void CTextResource::render() {
 
     CAIROSURFACE.reset();
 
-    m_asset.cairoSurface = makeShared<CCairoSurface>(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, logical.width, logical.height));
+    // empty text has no pixels, but still gets a surface
+    m_asset.buffer       = CPixelBuffer::create({sc<double>(logical.width), sc<double>(logical.height)}).value_or(nullptr);
+    m_asset.cairoSurface = makeShared<CCairoSurface>(m_asset.buffer ? surfaceOf(m_asset.buffer) : cairo_image_surface_create(CAIRO_FORMAT_ARGB32, logical.width, logical.height));
     CAIRO                = cairo_create(m_asset.cairoSurface->cairo());
 
     // clear the pixmap
