@@ -100,7 +100,7 @@ static bool readPixels(std::ifstream& stream, const BmpHeader& header, uint8_t* 
     return true;
 }
 
-std::expected<cairo_surface_t*, std::string> BMP::createSurfaceFromBMP(const std::string& path) {
+std::expected<SP<CPixelBuffer>, std::string> BMP::decode(const std::string& path) {
     if (!std::filesystem::exists(path))
         return std::unexpected("loading bmp: file doesn't exist");
 
@@ -112,21 +112,15 @@ std::expected<cairo_surface_t*, std::string> BMP::createSurfaceFromBMP(const std
     if (bitmapHeader.numberOfBitPerPixel != 24 && bitmapHeader.numberOfBitPerPixel != 32)
         return std::unexpected("loading bmp: unsupported bmp stream");
 
-    auto cairoSurface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bitmapHeader.width, bitmapHeader.height);
+    auto pixels = CPixelBuffer::create({sc<double>(bitmapHeader.width), sc<double>(bitmapHeader.height)});
 
-    if (cairo_surface_status(cairoSurface) != CAIRO_STATUS_SUCCESS) {
-        cairo_surface_destroy(cairoSurface);
-        return std::unexpected("loading bmp: cairo failed");
-    }
+    if (!pixels)
+        return std::unexpected("loading bmp: " + pixels.error());
 
-    if (!readPixels(bitmapImageStream, bitmapHeader, cairo_image_surface_get_data(cairoSurface), cairo_image_surface_get_stride(cairoSurface))) {
-        cairo_surface_destroy(cairoSurface);
+    if (!readPixels(bitmapImageStream, bitmapHeader, (*pixels)->data().data(), (*pixels)->stride()))
         return std::unexpected("loading bmp: unexpected end of file");
-    }
 
-    cairo_surface_mark_dirty(cairoSurface);
-
-    return cairoSurface;
+    return pixels;
 }
 
 static void appendLE(std::vector<uint8_t>& out, std::unsigned_integral auto value) {

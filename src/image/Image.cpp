@@ -127,7 +127,7 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
 
     switch (FORMAT) {
         case IMAGE_FORMAT_PNG: CAIROSURFACE = toSurface(PNG::decode(path)); break;
-        case IMAGE_FORMAT_BMP: CAIROSURFACE = BMP::createSurfaceFromBMP(path); break;
+        case IMAGE_FORMAT_BMP: CAIROSURFACE = toSurface(BMP::decode(path)); break;
 #ifdef HEIF_FOUND
         case IMAGE_FORMAT_AVIF: CAIROSURFACE = AVIF::createSurfaceFromAvif(path); break;
 #else
