@@ -41,6 +41,14 @@ static std::vector<uint8_t> readFile(const std::string& path) {
     return data;
 }
 
+// TODO: drop once every decoder produces pixel buffers
+static std::expected<cairo_surface_t*, std::string> toSurface(std::expected<SP<CPixelBuffer>, std::string>&& pixels) {
+    if (!pixels)
+        return std::unexpected(pixels.error());
+
+    return surfaceOf(*pixels);
+}
+
 using EncodeFn = std::expected<void, std::string> (*)(const SPixelView&, const SImageEncodeOptions&, const EncodeSink&);
 
 static std::expected<EncodeFn, std::string> encoderFor(eImageFormat format) {
@@ -78,7 +86,7 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
     std::expected<cairo_surface_t*, std::string> CAIROSURFACE;
 
     switch (FORMAT) {
-        case IMAGE_FORMAT_PNG: CAIROSURFACE = PNG::createSurfaceFromPNG(data); break;
+        case IMAGE_FORMAT_PNG: CAIROSURFACE = toSurface(PNG::decode(data)); break;
 #ifdef HEIF_FOUND
         case IMAGE_FORMAT_AVIF: CAIROSURFACE = AVIF::createSurfaceFromAvif(data); break;
 #else
@@ -118,7 +126,7 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
     mime = mimeOf(FORMAT);
 
     switch (FORMAT) {
-        case IMAGE_FORMAT_PNG: CAIROSURFACE = PNG::createSurfaceFromPNG(path); break;
+        case IMAGE_FORMAT_PNG: CAIROSURFACE = toSurface(PNG::decode(path)); break;
         case IMAGE_FORMAT_BMP: CAIROSURFACE = BMP::createSurfaceFromBMP(path); break;
 #ifdef HEIF_FOUND
         case IMAGE_FORMAT_AVIF: CAIROSURFACE = AVIF::createSurfaceFromAvif(path); break;
