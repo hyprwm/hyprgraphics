@@ -18,7 +18,6 @@
 #include "formats/Gif.hpp"
 #include <magic.h>
 #include <bit>
-#include <climits>
 #include <format>
 #include <fstream>
 
@@ -42,14 +41,14 @@ static std::vector<uint8_t> readFile(const std::string& path) {
     return data;
 }
 
-static SPixelView viewOf(const SPixelBuffer& buffer) {
+static SPixelView viewOf(CPixelBuffer& buffer) {
     return {
-        .data     = buffer.data.data(),
-        .width    = sc<size_t>(buffer.size.x),
-        .height   = sc<size_t>(buffer.size.y),
-        .stride   = buffer.stride,
-        .order    = pixelFormatOrder(buffer.format),
-        .hasAlpha = pixelFormatHasAlpha(buffer.format),
+        .data     = buffer.data().data(),
+        .width    = sc<size_t>(buffer.size().x),
+        .height   = sc<size_t>(buffer.size().y),
+        .stride   = buffer.stride(),
+        .order    = pixelFormatOrder(buffer.format()),
+        .hasAlpha = buffer.hasAlpha(),
     };
 }
 
@@ -179,7 +178,7 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
     pCairoSurface = makeShared<CCairoSurface>(CAIROSURFACE.value());
 }
 
-Hyprgraphics::CImage::CImage(const SPixelBuffer& buffer) {
+Hyprgraphics::CImage::CImage(const SPixelBufferView& buffer) {
     loadPixels(buffer);
 }
 
@@ -196,44 +195,17 @@ Hyprgraphics::CImage::CImage(std::vector<uint8_t>&& data, const Vector2D& size, 
     cairo_surface_set_user_data(pCairoSurface->cairo(), &key, owned, [](void* data) { delete sc<std::vector<uint8_t>*>(data); });
 }
 
-void Hyprgraphics::CImage::loadPixels(const SPixelBuffer& buffer) {
-    constexpr double MAX_SIZE = INT_MAX / BYTES_PER_PIXEL;
-
-    if (std::endian::native != std::endian::little) {
-        lastError = "raw pixels are only supported on little endian";
+void Hyprgraphics::CImage::loadPixels(const SPixelBufferView& buffer) {
+    auto pixels = CPixelBuffer::borrow(buffer);
+    if (!pixels) {
+        lastError = pixels.error();
         return;
     }
 
-    if (!(buffer.size.x >= 1 && buffer.size.y >= 1 && buffer.size.x <= MAX_SIZE && buffer.size.y <= MAX_SIZE)) {
-        lastError = "invalid pixel buffer size";
-        return;
-    }
+    m_pixels      = *pixels;
+    imageHasAlpha = m_pixels->hasAlpha();
 
-    const size_t WIDTH     = buffer.size.x;
-    const size_t HEIGHT    = buffer.size.y;
-    const size_t ROW_BYTES = WIDTH * BYTES_PER_PIXEL;
-
-    m_pixels        = buffer;
-    m_pixels.stride = buffer.stride ? buffer.stride : ROW_BYTES;
-
-    if (m_pixels.stride < ROW_BYTES || m_pixels.stride > INT_MAX || m_pixels.stride % BYTES_PER_PIXEL != 0) {
-        lastError = "invalid pixel buffer stride";
-        return;
-    }
-
-    if (buffer.data.size() < (m_pixels.stride * (HEIGHT - 1)) + ROW_BYTES) {
-        lastError = "pixel buffer is too small for its size and stride";
-        return;
-    }
-
-    if (rc<uintptr_t>(buffer.data.data()) % BYTES_PER_PIXEL != 0) {
-        lastError = "pixel buffer is not aligned to 4 bytes";
-        return;
-    }
-
-    imageHasAlpha = pixelFormatHasAlpha(buffer.format);
-
-    if (auto* surface = wrapPixels(viewOf(m_pixels)); surface) {
+    if (auto* surface = wrapPixels(viewOf(*m_pixels)); surface) {
         pCairoSurface = makeShared<CCairoSurface>(surface);
 
         if (const auto STATUS = cairo_surface_status(surface); STATUS != CAIRO_STATUS_SUCCESS) {
@@ -312,7 +284,7 @@ std::string Hyprgraphics::CImage::getError() {
 Hyprutils::Memory::CSharedPointer<CCairoSurface> Hyprgraphics::CImage::cairoSurface() {
     // RGB orders have no cairo equivalent, convert on demand
     if (!pCairoSurface && loadSuccess) {
-        auto surface = makeShared<CCairoSurface>(copyPixels(viewOf(m_pixels)));
+        auto surface = makeShared<CCairoSurface>(copyPixels(viewOf(*m_pixels)));
 
         if (const auto STATUS = surface->status(); STATUS != CAIRO_STATUS_SUCCESS)
             lastError = std::format("Could not create surface: {}", cairo_status_to_string(sc<cairo_status_t>(STATUS)));
@@ -337,7 +309,7 @@ std::expected<void, std::string> Hyprgraphics::CImage::save(const std::string& p
         return std::unexpected(ENCODER.error());
 
     // prefer the surface, it could've been drawn on
-    const auto    VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(m_pixels);
+    const auto    VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(*m_pixels);
 
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file.good())
@@ -366,7 +338,7 @@ std::expected<std::vector<uint8_t>, std::string> Hyprgraphics::CImage::encode(eI
     if (!ENCODER)
         return std::unexpected(ENCODER.error());
 
-    const auto           VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(m_pixels);
+    const auto           VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(*m_pixels);
     std::vector<uint8_t> result;
 
     const auto           RESULT = (*ENCODER)(VIEW, options, [&result](std::span<const uint8_t> data) {
