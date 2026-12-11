@@ -1,6 +1,5 @@
 #include "Avif.hpp"
 #include "../../helpers/Memory.hpp"
-#include <cairo.h>
 #include <cstdint>
 #include <cmath>
 #include <cstring>
@@ -13,7 +12,7 @@
 using namespace Hyprgraphics;
 using namespace Hyprutils::Utils;
 
-static std::expected<cairo_surface_t*, std::string> loadFromContext(heif_context* ctx) {
+static std::expected<SP<CPixelBuffer>, std::string> loadFromContext(heif_context* ctx) {
     heif_image_handle* handle;
     heif_context_get_primary_image_handle(ctx, &handle);
 
@@ -55,19 +54,13 @@ static std::expected<cairo_surface_t*, std::string> loadFromContext(heif_context
         }
     }
 
-    auto CAIROSURFACE = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
-    if (!CAIROSURFACE)
-        return std::unexpected("loading avif: cairo failed");
-
-    memcpy(cairo_image_surface_get_data(CAIROSURFACE), rawData.data(), rawData.size());
-    cairo_surface_mark_dirty(CAIROSURFACE);
-
     heif_image_release(img);
     heif_image_handle_release(handle);
-    return CAIROSURFACE;
+
+    return CPixelBuffer::create(std::move(rawData), {sc<double>(width), sc<double>(height)}, PIXEL_FORMAT_ARGB8888);
 }
 
-std::expected<cairo_surface_t*, std::string> AVIF::createSurfaceFromAvif(const std::string& path) {
+std::expected<SP<CPixelBuffer>, std::string> AVIF::decode(const std::string& path) {
     if (!std::filesystem::exists(path))
         return std::unexpected("loading avif: file doesn't exist");
 
@@ -82,7 +75,7 @@ std::expected<cairo_surface_t*, std::string> AVIF::createSurfaceFromAvif(const s
 
     return result;
 }
-std::expected<cairo_surface_t*, std::string> AVIF::createSurfaceFromAvif(const std::span<const uint8_t> buf) {
+std::expected<SP<CPixelBuffer>, std::string> AVIF::decode(const std::span<const uint8_t> buf) {
     heif_context*     ctx = heif_context_alloc();
     struct heif_error err = heif_context_read_from_memory(ctx, buf.data(), buf.size(), nullptr);
 
