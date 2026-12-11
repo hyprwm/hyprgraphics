@@ -11,9 +11,9 @@
 using namespace Hyprutils::Utils;
 using namespace Hyprgraphics;
 
-static std::expected<cairo_surface_t*, std::string> loadPNG(png_structp, png_infop);
+static std::expected<SP<CPixelBuffer>, std::string> loadPNG(png_structp, png_infop);
 
-std::expected<cairo_surface_t*, std::string>        PNG::createSurfaceFromPNG(const std::string& path) {
+std::expected<SP<CPixelBuffer>, std::string>        PNG::decode(const std::string& path) {
     if (!std::filesystem::exists(path))
         return std::unexpected("loading png: file doesn't exist");
 
@@ -55,7 +55,7 @@ static void customReadFunction(png_structp png, png_bytep data, png_size_t lengt
     state->offset += length;
 }
 
-std::expected<cairo_surface_t*, std::string> PNG::createSurfaceFromPNG(const std::span<const uint8_t> data) {
+std::expected<SP<CPixelBuffer>, std::string> PNG::decode(const std::span<const uint8_t> data) {
     png_structp png  = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
     png_infop   info = png_create_info_struct(png);
     if (!png || !info)
@@ -74,7 +74,7 @@ std::expected<cairo_surface_t*, std::string> PNG::createSurfaceFromPNG(const std
     return loadPNG(png, info);
 }
 
-static std::expected<cairo_surface_t*, std::string> loadPNG(png_structp png, png_infop info) {
+static std::expected<SP<CPixelBuffer>, std::string> loadPNG(png_structp png, png_infop info) {
     png_read_info(png, info);
 
     const size_t W          = png_get_image_width(png, info);
@@ -120,15 +120,7 @@ static std::expected<cairo_surface_t*, std::string> loadPNG(png_structp png, png
         *(uint32_t*)&rawData[i] = (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    auto CAIROSURFACE = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
-
-    if (!CAIROSURFACE)
-        return std::unexpected("loading png: cairo failed");
-
-    memcpy(cairo_image_surface_get_data(CAIROSURFACE), rawData.data(), rawData.size());
-    cairo_surface_mark_dirty(CAIROSURFACE);
-
-    return CAIROSURFACE;
+    return CPixelBuffer::create(std::move(rawData), {sc<double>(W), sc<double>(H)}, PIXEL_FORMAT_ARGB8888);
 }
 
 struct SWriteState {
