@@ -10,6 +10,9 @@
 #include <hyprutils/memory/Casts.hpp>
 #include "shared.hpp"
 
+// still covers the deprecated cairo surfaces
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 using namespace Hyprgraphics;
 using namespace Hyprutils::Memory;
 using namespace Hyprutils::Math;

@@ -29,7 +29,7 @@ namespace Hyprgraphics {
         struct {
             // This pointer can be made not thread safe as after .finished the worker thread will not touch it anymore
             // and before that you shouldnt touch it either
-            Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface;
+            Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface; // deprecated, use buffer
             Hyprutils::Math::Vector2D                        pixelSize;
             Hyprutils::Memory::CSharedPointer<CPixelBuffer>  buffer;
         } m_asset;
