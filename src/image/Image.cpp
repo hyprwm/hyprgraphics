@@ -152,6 +152,15 @@ Hyprgraphics::CImage::CImage(std::vector<uint8_t>&& data, const Vector2D& size, 
     loadPixels(CPixelBuffer::create(std::move(data), size, format, stride));
 }
 
+Hyprgraphics::CImage::CImage(SP<CPixelBuffer> buffer) {
+    if (!buffer) {
+        lastError = "pixel buffer is null";
+        return;
+    }
+
+    loadPixels(buffer);
+}
+
 void Hyprgraphics::CImage::loadPixels(const std::expected<SP<CPixelBuffer>, std::string>& pixels) {
     if (!pixels) {
         lastError = pixels.error();
@@ -224,6 +233,10 @@ bool Hyprgraphics::CImage::hasAlpha() {
 
 std::string Hyprgraphics::CImage::getError() {
     return lastError;
+}
+
+SP<CPixelBuffer> Hyprgraphics::CImage::buffer() {
+    return m_pixels;
 }
 
 Hyprutils::Memory::CSharedPointer<CCairoSurface> Hyprgraphics::CImage::cairoSurface() {
@@ -311,7 +324,7 @@ std::expected<SImageFrame, std::string> Hyprgraphics::CImage::frame(size_t i) {
         if (i != 0)
             return std::unexpected("frame out of range");
 
-        return SImageFrame{.surface = cairoSurface(), .duration = 0ms};
+        return SImageFrame{.surface = cairoSurface(), .duration = 0ms, .buffer = m_pixels};
     }
 
     const auto PIXELS = m_animation->decoder->decode(i);
@@ -320,7 +333,7 @@ std::expected<SImageFrame, std::string> Hyprgraphics::CImage::frame(size_t i) {
 
     m_animation->next = (i + 1) % frameCount();
 
-    return SImageFrame{.surface = makeShared<CCairoSurface>(surfaceOf(*PIXELS)), .duration = m_animation->decoder->duration(i)};
+    return SImageFrame{.surface = makeShared<CCairoSurface>(surfaceOf(*PIXELS)), .duration = m_animation->decoder->duration(i), .buffer = *PIXELS};
 }
 
 std::expected<SImageFrame, std::string> Hyprgraphics::CImage::nextFrame() {
