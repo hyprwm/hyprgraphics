@@ -4,6 +4,7 @@
 #include <hyprutils/math/Vector2D.hpp>
 #include <hyprutils/signal/Signal.hpp>
 #include "../../cairo/CairoSurface.hpp"
+#include "../../image/PixelBuffer.hpp"
 #include <atomic>
 
 namespace Hyprgraphics {
@@ -30,6 +31,7 @@ namespace Hyprgraphics {
             // and before that you shouldnt touch it either
             Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface;
             Hyprutils::Math::Vector2D                        pixelSize;
+            Hyprutils::Memory::CSharedPointer<CPixelBuffer>  buffer;
         } m_asset;
 
         Hyprutils::Memory::CUniquePointer<SAsyncResourceImpl> m_impl;
