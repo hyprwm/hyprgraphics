@@ -1,8 +1,10 @@
 #pragma once
 
+#include "../../helpers/Memory.hpp"
+
+#include <hyprgraphics/image/PixelBuffer.hpp>
 #include <hyprutils/math/Vector2D.hpp>
 
-#include <cairo/cairo.h>
 #include <chrono>
 #include <expected>
 #include <string>
@@ -18,7 +20,7 @@ namespace Hyprgraphics {
         virtual size_t                    loopCount() const            = 0; // 0 means forever
         virtual std::chrono::milliseconds duration(size_t frame) const = 0;
 
-        // newly allocated surface with the frame composited. Cheap for the next frame, replays from the start when going back.
-        virtual std::expected<cairo_surface_t*, std::string> decode(size_t frame) = 0;
+        // newly allocated buffer with the frame composited. Cheap for the next frame, replays from the start when going back.
+        virtual std::expected<SP<CPixelBuffer>, std::string> decode(size_t frame) = 0;
     };
 };

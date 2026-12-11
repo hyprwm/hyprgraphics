@@ -5,7 +5,6 @@
 #include "../utils/EncodeSink.hpp"
 #include "../utils/Pixels.hpp"
 
-#include <cairo/cairo.h>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -25,17 +24,17 @@ namespace WEBP {
       public:
         ~CAnimDecoder() override;
 
-        CAnimDecoder(const CAnimDecoder&)                                                  = delete;
-        CAnimDecoder&                                       operator=(const CAnimDecoder&) = delete;
+        CAnimDecoder(const CAnimDecoder&)                                                         = delete;
+        CAnimDecoder&                                              operator=(const CAnimDecoder&) = delete;
 
-        static std::expected<UP<CAnimDecoder>, std::string> create(std::span<const uint8_t> data);
+        static std::expected<UP<CAnimDecoder>, std::string>        create(std::span<const uint8_t> data);
 
-        Hyprutils::Math::Vector2D                           size() const override;
-        size_t                                              frameCount() const override;
-        size_t                                              loopCount() const override;
-        std::chrono::milliseconds                           duration(size_t frame) const override;
+        Hyprutils::Math::Vector2D                                  size() const override;
+        size_t                                                     frameCount() const override;
+        size_t                                                     loopCount() const override;
+        std::chrono::milliseconds                                  duration(size_t frame) const override;
 
-        std::expected<cairo_surface_t*, std::string>        decode(size_t frame) override;
+        std::expected<SP<Hyprgraphics::CPixelBuffer>, std::string> decode(size_t frame) override;
 
       private:
         CAnimDecoder() = default;

@@ -198,7 +198,7 @@ std::expected<void, std::string> CDecoder::draw(size_t frame) {
 
                 const auto& COLOR = MAP->Colors[INDEX];
 
-                // cairo's ARGB32 is native endian, and these are opaque, so premultiplying is a no-op
+                // ARGB8888 on little endian, and these are opaque, so premultiplying is a no-op
                 m_canvas[(Y * m_width) + x] = 0xFF000000 | (COLOR.Red << 16) | (COLOR.Green << 8) | COLOR.Blue;
             }
         }
@@ -231,7 +231,7 @@ void CDecoder::reset() {
     m_next = 0;
 }
 
-std::expected<cairo_surface_t*, std::string> CDecoder::decode(size_t frame) {
+std::expected<SP<Hyprgraphics::CPixelBuffer>, std::string> CDecoder::decode(size_t frame) {
     if (frame >= m_frames.size())
         return std::unexpected("decoding gif: frame out of range");
 
@@ -250,22 +250,15 @@ std::expected<cairo_surface_t*, std::string> CDecoder::decode(size_t frame) {
         ++m_next;
     }
 
-    auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, m_width, m_height);
-    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-        cairo_surface_destroy(surface);
-        return std::unexpected("decoding gif: cairo failed");
-    }
+    std::vector<uint8_t> bytes(m_canvas.size() * sizeof(uint32_t));
+    std::memcpy(bytes.data(), m_canvas.data(), bytes.size());
 
-    const auto DATA   = cairo_image_surface_get_data(surface);
-    const auto STRIDE = cairo_image_surface_get_stride(surface);
+    auto pixels = Hyprgraphics::CPixelBuffer::create(std::move(bytes), size(), Hyprgraphics::PIXEL_FORMAT_ARGB8888);
 
-    for (size_t y = 0; y < m_height; ++y) {
-        std::memcpy(DATA + (y * STRIDE), m_canvas.data() + (y * m_width), m_width * sizeof(uint32_t));
-    }
+    if (!pixels)
+        return std::unexpected("decoding gif: " + pixels.error());
 
-    cairo_surface_mark_dirty(surface);
-
-    return surface;
+    return pixels;
 }
 
 Hyprutils::Math::Vector2D CDecoder::size() const {
