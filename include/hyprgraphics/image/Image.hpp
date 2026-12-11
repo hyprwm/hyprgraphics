@@ -83,7 +83,7 @@ namespace Hyprgraphics {
         static bool                                      isImageFile(const std::string& path);
 
       private:
-        void                                             loadPixels(const SPixelBufferView& buffer);
+        void                                             loadPixels(const std::expected<Hyprutils::Memory::CSharedPointer<CPixelBuffer>, std::string>& pixels);
         std::expected<cairo_surface_t*, std::string>     loadAnimated(std::vector<uint8_t>&& data, eImageFormat format); // gif or webp, may turn out static
         std::expected<cairo_surface_t*, std::string>     loadAnimated(std::span<const uint8_t> data, eImageFormat format);
 
@@ -91,7 +91,6 @@ namespace Hyprgraphics {
         Hyprutils::Math::Vector2D                        m_svgSize;
         Hyprutils::Memory::CSharedPointer<CCairoSurface> pCairoSurface;
         Hyprutils::Memory::CSharedPointer<CPixelBuffer>  m_pixels;
-        std::vector<uint8_t>                             m_ownedPixels;
         bool                                             imageHasAlpha = true, loadSuccess = false;
 
         // nullptr for static images
