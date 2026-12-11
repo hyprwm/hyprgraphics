@@ -11,7 +11,7 @@
 
 using namespace Hyprgraphics;
 
-std::expected<cairo_surface_t*, std::string> JXL::createSurfaceFromJXL(const std::string& path) {
+std::expected<SP<CPixelBuffer>, std::string> JXL::decode(const std::string& path) {
 
     if (!std::filesystem::exists(path))
         return std::unexpected("loading jxl: file doesn't exist");
@@ -43,19 +43,17 @@ std::expected<cairo_surface_t*, std::string> JXL::createSurfaceFromJXL(const std
     if (JXL_DEC_SUCCESS != JxlDecoderGetBasicInfo(dec.get(), &basicInfo))
         return std::unexpected("loading jxl: JxlDecoderGetBasicInfo failed");
 
-    auto cairoSurface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, basicInfo.xsize, basicInfo.ysize);
-    if (cairo_surface_status(cairoSurface) != CAIRO_STATUS_SUCCESS) {
-        cairo_surface_destroy(cairoSurface);
-        return std::unexpected("loading jxl: cairo failed");
-    }
+    auto pixels = CPixelBuffer::create({sc<double>(basicInfo.xsize), sc<double>(basicInfo.ysize)});
+    if (!pixels)
+        return std::unexpected("loading jxl: " + pixels.error());
 
-    const auto     CAIRODATA = cairo_image_surface_get_data(cairoSurface);
+    const auto     DATA = (*pixels)->data().data();
 
     JxlPixelFormat format = {
         .num_channels = 4,
         .data_type    = JXL_TYPE_UINT8,
         .endianness   = JXL_LITTLE_ENDIAN,
-        .align        = (size_t)cairo_image_surface_get_stride(cairoSurface),
+        .align        = (*pixels)->stride(),
     };
 
     const auto OUTPUTSIZE = basicInfo.xsize * basicInfo.ysize * format.num_channels;
@@ -63,43 +61,36 @@ std::expected<cairo_surface_t*, std::string> JXL::createSurfaceFromJXL(const std
     for (;;) {
         JxlDecoderStatus status = JxlDecoderProcessInput(dec.get());
         if (status == JXL_DEC_ERROR) {
-            cairo_surface_destroy(cairoSurface);
             return std::unexpected("loading jxl: JxlDecoderProcessInput failed");
         } else if (status == JXL_DEC_NEED_MORE_INPUT) {
-            cairo_surface_destroy(cairoSurface);
             return std::unexpected("loading jxl: JxlDecoderProcessInput expected more input");
         } else if (status == JXL_DEC_NEED_IMAGE_OUT_BUFFER) {
             JxlResizableParallelRunnerSetThreads(runner.get(), JxlResizableParallelRunnerSuggestThreads(basicInfo.xsize, basicInfo.ysize));
             size_t bufferSize;
             if (JXL_DEC_SUCCESS != JxlDecoderImageOutBufferSize(dec.get(), &format, &bufferSize)) {
-                cairo_surface_destroy(cairoSurface);
                 return std::unexpected("loading jxl: JxlDecoderImageOutBufferSize failed");
             }
             if (bufferSize != OUTPUTSIZE) {
-                cairo_surface_destroy(cairoSurface);
                 return std::unexpected("loading jxl: invalid output size");
             }
-            if (JXL_DEC_SUCCESS != JxlDecoderSetImageOutBuffer(dec.get(), &format, CAIRODATA, bufferSize)) {
-                cairo_surface_destroy(cairoSurface);
+            if (JXL_DEC_SUCCESS != JxlDecoderSetImageOutBuffer(dec.get(), &format, DATA, bufferSize)) {
                 return std::unexpected("loading jxl: JxlDecoderSetImageOutBuffer failed");
             }
         } else if (status == JXL_DEC_FULL_IMAGE) {
             for (size_t i = 0; i < OUTPUTSIZE - 2; i += format.num_channels) {
-                std::swap(CAIRODATA[i + 0], CAIRODATA[i + 2]);
+                std::swap(DATA[i + 0], DATA[i + 2]);
 
                 if (basicInfo.alpha_premultiplied)
                     continue;
 
                 for (size_t c = 0; c < 3; ++c) {
-                    CAIRODATA[i + c] = (CAIRODATA[i + c] * CAIRODATA[i + 3] + 127) / 255;
+                    DATA[i + c] = (DATA[i + c] * DATA[i + 3] + 127) / 255;
                 }
             }
-            cairo_surface_mark_dirty(cairoSurface);
-            return cairoSurface;
+
+            return pixels;
         }
     }
-
-    return nullptr;
 }
 
 // hands out the pixels tile by tile, called from multiple threads

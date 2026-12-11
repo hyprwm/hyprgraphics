@@ -9,6 +9,7 @@
 #include <vector>
 #include <cairo/cairo.h>
 #include "../cairo/CairoSurface.hpp"
+#include "PixelBuffer.hpp"
 #include <hyprutils/memory/SharedPtr.hpp>
 #include <hyprutils/memory/UniquePtr.hpp>
 
@@ -27,22 +28,6 @@ namespace Hyprgraphics {
         IMAGE_FORMAT_AUTO, // take an educated guess
     };
 
-    // DRM fourcc naming, little endian. Alpha is premultiplied.
-    enum ePixelFormat : uint8_t {
-        PIXEL_FORMAT_ARGB8888, // bytes: B G R A
-        PIXEL_FORMAT_XRGB8888, // bytes: B G R X
-        PIXEL_FORMAT_ABGR8888, // bytes: R G B A
-        PIXEL_FORMAT_XBGR8888, // bytes: R G B X
-    };
-
-    struct SPixelBuffer {
-        // Not copied: has to stay alive for as long as the CImage, and any cairoSurface() obtained from it.
-        std::span<const uint8_t>  data;
-        Hyprutils::Math::Vector2D size;
-        size_t                    stride = 0; // in bytes, 0 means tightly packed
-        ePixelFormat              format = PIXEL_FORMAT_ARGB8888;
-    };
-
     struct SImageEncodeOptions {
         float quality  = 90.F;  // 0 - 100, for lossy encoding
         bool  lossless = false; // webp, jxl and avif only
@@ -54,8 +39,9 @@ namespace Hyprgraphics {
     };
 
     struct SImageFrame {
-        Hyprutils::Memory::CSharedPointer<CCairoSurface> surface;
+        Hyprutils::Memory::CSharedPointer<CCairoSurface> surface;     // deprecated, use buffer
         std::chrono::milliseconds                        duration{0}; // 0 for static images
+        Hyprutils::Memory::CSharedPointer<CPixelBuffer>  buffer{};
     };
 
     struct SImageAnimation;
@@ -66,22 +52,27 @@ namespace Hyprgraphics {
         // The data has to stay alive for as long as the CImage if it's animated.
         CImage(std::span<const uint8_t>, eImageFormat format = IMAGE_FORMAT_AUTO, const Hyprutils::Math::Vector2D& size = {} /* Ignored if not svg */,
                const SImageAdditionalData& additionalData = {});
-        explicit CImage(const SPixelBuffer& buffer);
+        // The data has to stay alive for as long as the CImage, and anything obtained from it.
+        explicit CImage(const SPixelBufferView& buffer);
         CImage(std::vector<uint8_t>&& data, const Hyprutils::Math::Vector2D& size, ePixelFormat format, size_t stride = 0 /* tightly packed */);
+        explicit CImage(Hyprutils::Memory::CSharedPointer<CPixelBuffer> buffer);
         ~CImage();
 
         CImage(const CImage&)            = delete;
         CImage& operator=(const CImage&) = delete;
 
         //
-        bool                                             success();
-        bool                                             hasAlpha();
-        std::string                                      getError();
-        std::string                                      getMime();
+        bool                                            success();
+        bool                                            hasAlpha();
+        std::string                                     getError();
+        std::string                                     getMime();
 
-        Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface(); // the first frame for animated images
+        Hyprutils::Memory::CSharedPointer<CPixelBuffer> buffer(); // the first frame for animated images
 
-        // Animated images (gif, webp) decode their frames lazily, static images have a single frame: cairoSurface().
+        // Shares buffer()'s memory for ARGB8888 and XRGB8888, and is a copy otherwise.
+        [[deprecated("use buffer()")]] Hyprutils::Memory::CSharedPointer<CCairoSurface> cairoSurface();
+
+        // Animated images (gif, webp) decode their frames lazily, static images have a single frame: buffer().
         // Frames of animated images are newly allocated, and frame() moves nextFrame() to the one after it.
         size_t                                  frameCount();
         size_t                                  loopCount(); // how many times to play the animation, 0 means forever
@@ -90,6 +81,7 @@ namespace Hyprgraphics {
         void                                    rewind();
 
         // JPEG and BMP have no alpha, transparent pixels are blended onto black.
+        // Uses cairoSurface() once it exists, as it could've been drawn on, and buffer() otherwise.
         // An existing file is overwritten, and left incomplete if encoding fails midway.
         std::expected<void, std::string>                 save(const std::string& path, eImageFormat format, const SImageEncodeOptions& options = {});
         std::expected<std::vector<uint8_t>, std::string> encode(eImageFormat format, const SImageEncodeOptions& options = {});
@@ -97,16 +89,17 @@ namespace Hyprgraphics {
         static bool                                      isImageFile(const std::string& path);
 
       private:
-        void                                             loadPixels(const SPixelBuffer& buffer);
-        std::expected<cairo_surface_t*, std::string>     loadAnimated(std::vector<uint8_t>&& data, eImageFormat format); // gif or webp, may turn out static
-        std::expected<cairo_surface_t*, std::string>     loadAnimated(std::span<const uint8_t> data, eImageFormat format);
+        void loadPixels(const std::expected<Hyprutils::Memory::CSharedPointer<CPixelBuffer>, std::string>& pixels);
 
-        std::string                                      lastError, filepath, mime;
-        Hyprutils::Math::Vector2D                        m_svgSize;
-        Hyprutils::Memory::CSharedPointer<CCairoSurface> pCairoSurface;
-        SPixelBuffer                                     m_pixels;
-        std::vector<uint8_t>                             m_ownedPixels;
-        bool                                             imageHasAlpha = true, loadSuccess = false;
+        // gif or webp, may turn out static
+        std::expected<Hyprutils::Memory::CSharedPointer<CPixelBuffer>, std::string> loadAnimated(std::vector<uint8_t>&& data, eImageFormat format);
+        std::expected<Hyprutils::Memory::CSharedPointer<CPixelBuffer>, std::string> loadAnimated(std::span<const uint8_t> data, eImageFormat format);
+
+        std::string                                                                 lastError, filepath, mime;
+        Hyprutils::Math::Vector2D                                                   m_svgSize;
+        Hyprutils::Memory::CSharedPointer<CCairoSurface>                            pCairoSurface;
+        Hyprutils::Memory::CSharedPointer<CPixelBuffer>                             m_pixels;
+        bool                                                                        imageHasAlpha = true, loadSuccess = false;
 
         // nullptr for static images
         Hyprutils::Memory::CUniquePointer<SImageAnimation> m_animation;

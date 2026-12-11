@@ -18,7 +18,6 @@
 #include "formats/Gif.hpp"
 #include <magic.h>
 #include <bit>
-#include <climits>
 #include <format>
 #include <fstream>
 
@@ -42,30 +41,15 @@ static std::vector<uint8_t> readFile(const std::string& path) {
     return data;
 }
 
-static SPixelView viewOf(const SPixelBuffer& buffer) {
-    return {
-        .data     = buffer.data.data(),
-        .width    = sc<size_t>(buffer.size.x),
-        .height   = sc<size_t>(buffer.size.y),
-        .stride   = buffer.stride,
-        .order    = pixelFormatOrder(buffer.format),
-        .hasAlpha = pixelFormatHasAlpha(buffer.format),
-    };
-}
+// prefer the surface, it could've been drawn on
+static SPixelView encodableView(const SP<CCairoSurface>& surface, CPixelBuffer& pixels, bool hasAlpha) {
+    if (surface)
+        return viewOf(*surface, hasAlpha);
 
-static SPixelView viewOf(CCairoSurface& surface, bool hasAlpha) {
-    cairo_surface_flush(surface.cairo());
+    auto view     = viewOf(pixels);
+    view.hasAlpha = hasAlpha;
 
-    const auto SIZE = surface.size();
-
-    return {
-        .data     = surface.data(),
-        .width    = sc<size_t>(SIZE.x),
-        .height   = sc<size_t>(SIZE.y),
-        .stride   = sc<size_t>(surface.stride()),
-        .order    = CHANNEL_ORDER_BGR,
-        .hasAlpha = hasAlpha,
-    };
+    return view;
 }
 
 using EncodeFn = std::expected<void, std::string> (*)(const SPixelView&, const SImageEncodeOptions&, const EncodeSink&);
@@ -102,33 +86,22 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
         return;
     }
 
-    std::expected<cairo_surface_t*, std::string> CAIROSURFACE;
+    std::expected<SP<CPixelBuffer>, std::string> PIXELS;
 
     switch (FORMAT) {
-        case IMAGE_FORMAT_PNG: CAIROSURFACE = PNG::createSurfaceFromPNG(data); break;
+        case IMAGE_FORMAT_PNG: PIXELS = PNG::decode(data); break;
 #ifdef HEIF_FOUND
-        case IMAGE_FORMAT_AVIF: CAIROSURFACE = AVIF::createSurfaceFromAvif(data); break;
+        case IMAGE_FORMAT_AVIF: PIXELS = AVIF::decode(data); break;
 #else
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
-        case IMAGE_FORMAT_SVG: CAIROSURFACE = SVG::createSurfaceFromData(data, size, additionalData.svgStylesheet); break;
+        case IMAGE_FORMAT_SVG: PIXELS = SVG::decode(data, size, additionalData.svgStylesheet); break;
         case IMAGE_FORMAT_WEBP:
-        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadAnimated(data, FORMAT); break;
+        case IMAGE_FORMAT_GIF: PIXELS = loadAnimated(data, FORMAT); break;
         default: lastError = "Currently only PNG, AVIF, SVG, WEBP and GIF images are supported for embedding"; return;
     }
 
-    if (!CAIROSURFACE) {
-        lastError = CAIROSURFACE.error();
-        return;
-    }
-
-    if (const auto STATUS = cairo_surface_status(*CAIROSURFACE); STATUS != CAIRO_STATUS_SUCCESS) {
-        lastError = std::format("Could not create surface: {}", cairo_status_to_string(STATUS));
-        return;
-    }
-
-    loadSuccess   = true;
-    pCairoSurface = makeShared<CCairoSurface>(CAIROSURFACE.value());
+    loadPixels(PIXELS);
 }
 
 Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, const SImageAdditionalData& additionalData) : filepath(path), m_svgSize(size) {
@@ -140,110 +113,63 @@ Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, cons
         return;
     }
 
-    std::expected<cairo_surface_t*, std::string> CAIROSURFACE;
+    std::expected<SP<CPixelBuffer>, std::string> PIXELS;
 
     mime = mimeOf(FORMAT);
 
     switch (FORMAT) {
-        case IMAGE_FORMAT_PNG: CAIROSURFACE = PNG::createSurfaceFromPNG(path); break;
-        case IMAGE_FORMAT_BMP: CAIROSURFACE = BMP::createSurfaceFromBMP(path); break;
+        case IMAGE_FORMAT_PNG: PIXELS = PNG::decode(path); break;
+        case IMAGE_FORMAT_BMP: PIXELS = BMP::decode(path); break;
 #ifdef HEIF_FOUND
-        case IMAGE_FORMAT_AVIF: CAIROSURFACE = AVIF::createSurfaceFromAvif(path); break;
+        case IMAGE_FORMAT_AVIF: PIXELS = AVIF::decode(path); break;
 #else
         case IMAGE_FORMAT_AVIF: lastError = "hyprgraphics compiled without HEIF support"; return;
 #endif
 #ifdef JXL_FOUND
-        case IMAGE_FORMAT_JXL: CAIROSURFACE = JXL::createSurfaceFromJXL(path); break;
+        case IMAGE_FORMAT_JXL: PIXELS = JXL::decode(path); break;
 #else
         case IMAGE_FORMAT_JXL: lastError = "hyprgraphics compiled without JXL support"; return;
 #endif
-        case IMAGE_FORMAT_JPEG: CAIROSURFACE = JPEG::createSurfaceFromJPEG(path); break;
-        case IMAGE_FORMAT_SVG: CAIROSURFACE = SVG::createSurfaceFromSVG(path, size, additionalData.svgStylesheet); break;
+        case IMAGE_FORMAT_JPEG: PIXELS = JPEG::decode(path); break;
+        case IMAGE_FORMAT_SVG: PIXELS = SVG::decode(path, size, additionalData.svgStylesheet); break;
         case IMAGE_FORMAT_WEBP:
-        case IMAGE_FORMAT_GIF: CAIROSURFACE = loadAnimated(readFile(path), FORMAT); break;
+        case IMAGE_FORMAT_GIF: PIXELS = loadAnimated(readFile(path), FORMAT); break;
         default: lastError = "internal error"; return;
     }
 
-    if (!CAIROSURFACE) {
-        lastError = CAIROSURFACE.error();
-        return;
-    }
+    loadPixels(PIXELS);
 
-    if (const auto STATUS = cairo_surface_status(*CAIROSURFACE); STATUS != CAIRO_STATUS_SUCCESS) {
-        lastError = std::format("Could not create surface: {}", cairo_status_to_string(STATUS));
-        return;
-    }
-
-    imageHasAlpha = FORMAT != IMAGE_FORMAT_JPEG && FORMAT != IMAGE_FORMAT_BMP;
-    loadSuccess   = true;
-    pCairoSurface = makeShared<CCairoSurface>(CAIROSURFACE.value());
+    // decoded as opaque ARGB8888
+    if (FORMAT == IMAGE_FORMAT_JPEG || FORMAT == IMAGE_FORMAT_BMP)
+        imageHasAlpha = false;
 }
 
-Hyprgraphics::CImage::CImage(const SPixelBuffer& buffer) {
+Hyprgraphics::CImage::CImage(const SPixelBufferView& buffer) {
+    loadPixels(CPixelBuffer::borrow(buffer));
+}
+
+Hyprgraphics::CImage::CImage(std::vector<uint8_t>&& data, const Vector2D& size, ePixelFormat format, size_t stride) {
+    loadPixels(CPixelBuffer::create(std::move(data), size, format, stride));
+}
+
+Hyprgraphics::CImage::CImage(SP<CPixelBuffer> buffer) {
+    if (!buffer) {
+        lastError = "pixel buffer is null";
+        return;
+    }
+
     loadPixels(buffer);
 }
 
-Hyprgraphics::CImage::CImage(std::vector<uint8_t>&& data, const Vector2D& size, ePixelFormat format, size_t stride) : m_ownedPixels(std::move(data)) {
-    loadPixels({.data = m_ownedPixels, .size = size, .stride = stride, .format = format});
-
-    if (!pCairoSurface)
-        return;
-
-    // the surface can outlive us, so it has to own the pixels.
-    static cairo_user_data_key_t key;
-    auto*                        owned = new std::vector<uint8_t>(std::move(m_ownedPixels));
-
-    cairo_surface_set_user_data(pCairoSurface->cairo(), &key, owned, [](void* data) { delete sc<std::vector<uint8_t>*>(data); });
-}
-
-void Hyprgraphics::CImage::loadPixels(const SPixelBuffer& buffer) {
-    constexpr double MAX_SIZE = INT_MAX / BYTES_PER_PIXEL;
-
-    if (std::endian::native != std::endian::little) {
-        lastError = "raw pixels are only supported on little endian";
+void Hyprgraphics::CImage::loadPixels(const std::expected<SP<CPixelBuffer>, std::string>& pixels) {
+    if (!pixels) {
+        lastError = pixels.error();
         return;
     }
 
-    if (!(buffer.size.x >= 1 && buffer.size.y >= 1 && buffer.size.x <= MAX_SIZE && buffer.size.y <= MAX_SIZE)) {
-        lastError = "invalid pixel buffer size";
-        return;
-    }
-
-    const size_t WIDTH     = buffer.size.x;
-    const size_t HEIGHT    = buffer.size.y;
-    const size_t ROW_BYTES = WIDTH * BYTES_PER_PIXEL;
-
-    m_pixels        = buffer;
-    m_pixels.stride = buffer.stride ? buffer.stride : ROW_BYTES;
-
-    if (m_pixels.stride < ROW_BYTES || m_pixels.stride > INT_MAX || m_pixels.stride % BYTES_PER_PIXEL != 0) {
-        lastError = "invalid pixel buffer stride";
-        return;
-    }
-
-    if (buffer.data.size() < (m_pixels.stride * (HEIGHT - 1)) + ROW_BYTES) {
-        lastError = "pixel buffer is too small for its size and stride";
-        return;
-    }
-
-    if (rc<uintptr_t>(buffer.data.data()) % BYTES_PER_PIXEL != 0) {
-        lastError = "pixel buffer is not aligned to 4 bytes";
-        return;
-    }
-
-    imageHasAlpha = pixelFormatHasAlpha(buffer.format);
-
-    if (auto* surface = wrapPixels(viewOf(m_pixels)); surface) {
-        pCairoSurface = makeShared<CCairoSurface>(surface);
-
-        if (const auto STATUS = cairo_surface_status(surface); STATUS != CAIRO_STATUS_SUCCESS) {
-            lastError = std::format("Could not create surface: {}", cairo_status_to_string(STATUS));
-            pCairoSurface.reset();
-            return;
-        }
-    }
-
-    loadSuccess = true;
+    m_pixels      = *pixels;
+    imageHasAlpha = m_pixels->hasAlpha();
+    loadSuccess   = true;
 }
 
 static std::expected<UP<IAnimationDecoder>, std::string> createDecoder(std::span<const uint8_t> data, eImageFormat format) {
@@ -253,22 +179,22 @@ static std::expected<UP<IAnimationDecoder>, std::string> createDecoder(std::span
     return GIF::CDecoder::create(data);
 }
 
-std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadAnimated(std::vector<uint8_t>&& data, eImageFormat format) {
+std::expected<SP<CPixelBuffer>, std::string> Hyprgraphics::CImage::loadAnimated(std::vector<uint8_t>&& data, eImageFormat format) {
     m_animation            = makeUnique<SImageAnimation>();
     m_animation->ownedData = std::move(data);
 
     return loadAnimated(m_animation->ownedData, format);
 }
 
-std::expected<cairo_surface_t*, std::string> Hyprgraphics::CImage::loadAnimated(std::span<const uint8_t> data, eImageFormat format) {
-    // static webps keep using the regular decoder, which also works on big endian
+std::expected<SP<CPixelBuffer>, std::string> Hyprgraphics::CImage::loadAnimated(std::span<const uint8_t> data, eImageFormat format) {
+    // static webps don't need the animation decoder
     if (format == IMAGE_FORMAT_WEBP && !WEBP::isAnimated(data)) {
-        auto surface = WEBP::createSurfaceFromWEBP(data);
+        auto pixels = WEBP::decode(data);
 
         // data might be owned by the animation
         m_animation.reset();
 
-        return surface;
+        return pixels;
     }
 
     auto decoder = createDecoder(data, format);
@@ -309,10 +235,13 @@ std::string Hyprgraphics::CImage::getError() {
     return lastError;
 }
 
+SP<CPixelBuffer> Hyprgraphics::CImage::buffer() {
+    return m_pixels;
+}
+
 Hyprutils::Memory::CSharedPointer<CCairoSurface> Hyprgraphics::CImage::cairoSurface() {
-    // RGB orders have no cairo equivalent, convert on demand
     if (!pCairoSurface && loadSuccess) {
-        auto surface = makeShared<CCairoSurface>(copyPixels(viewOf(m_pixels)));
+        auto surface = makeShared<CCairoSurface>(surfaceOf(m_pixels));
 
         if (const auto STATUS = surface->status(); STATUS != CAIRO_STATUS_SUCCESS)
             lastError = std::format("Could not create surface: {}", cairo_status_to_string(sc<cairo_status_t>(STATUS)));
@@ -336,8 +265,7 @@ std::expected<void, std::string> Hyprgraphics::CImage::save(const std::string& p
     if (!ENCODER)
         return std::unexpected(ENCODER.error());
 
-    // prefer the surface, it could've been drawn on
-    const auto    VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(m_pixels);
+    const auto    VIEW = encodableView(pCairoSurface, *m_pixels, imageHasAlpha);
 
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file.good())
@@ -366,7 +294,7 @@ std::expected<std::vector<uint8_t>, std::string> Hyprgraphics::CImage::encode(eI
     if (!ENCODER)
         return std::unexpected(ENCODER.error());
 
-    const auto           VIEW = pCairoSurface ? viewOf(*pCairoSurface, imageHasAlpha) : viewOf(m_pixels);
+    const auto           VIEW = encodableView(pCairoSurface, *m_pixels, imageHasAlpha);
     std::vector<uint8_t> result;
 
     const auto           RESULT = (*ENCODER)(VIEW, options, [&result](std::span<const uint8_t> data) {
@@ -396,16 +324,19 @@ std::expected<SImageFrame, std::string> Hyprgraphics::CImage::frame(size_t i) {
         if (i != 0)
             return std::unexpected("frame out of range");
 
-        return SImageFrame{.surface = cairoSurface(), .duration = 0ms};
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+        return SImageFrame{.surface = cairoSurface(), .duration = 0ms, .buffer = m_pixels};
+#pragma GCC diagnostic pop
     }
 
-    const auto SURFACE = m_animation->decoder->decode(i);
-    if (!SURFACE)
-        return std::unexpected(SURFACE.error());
+    const auto PIXELS = m_animation->decoder->decode(i);
+    if (!PIXELS)
+        return std::unexpected(PIXELS.error());
 
     m_animation->next = (i + 1) % frameCount();
 
-    return SImageFrame{.surface = makeShared<CCairoSurface>(*SURFACE), .duration = m_animation->decoder->duration(i)};
+    return SImageFrame{.surface = makeShared<CCairoSurface>(surfaceOf(*PIXELS)), .duration = m_animation->decoder->duration(i), .buffer = *PIXELS};
 }
 
 std::expected<SImageFrame, std::string> Hyprgraphics::CImage::nextFrame() {

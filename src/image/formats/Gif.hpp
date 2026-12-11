@@ -24,17 +24,17 @@ namespace GIF {
       public:
         ~CDecoder() override;
 
-        CDecoder(const CDecoder&)                                                  = delete;
-        CDecoder&                                       operator=(const CDecoder&) = delete;
+        CDecoder(const CDecoder&)                                                             = delete;
+        CDecoder&                                                  operator=(const CDecoder&) = delete;
 
-        static std::expected<UP<CDecoder>, std::string> create(std::span<const uint8_t> data);
+        static std::expected<UP<CDecoder>, std::string>            create(std::span<const uint8_t> data);
 
-        Hyprutils::Math::Vector2D                       size() const override;
-        size_t                                          frameCount() const override;
-        size_t                                          loopCount() const override;
-        std::chrono::milliseconds                       duration(size_t frame) const override;
+        Hyprutils::Math::Vector2D                                  size() const override;
+        size_t                                                     frameCount() const override;
+        size_t                                                     loopCount() const override;
+        std::chrono::milliseconds                                  duration(size_t frame) const override;
 
-        std::expected<cairo_surface_t*, std::string>    decode(size_t frame) override;
+        std::expected<SP<Hyprgraphics::CPixelBuffer>, std::string> decode(size_t frame) override;
 
       private:
         explicit CDecoder(std::span<const uint8_t> data);
