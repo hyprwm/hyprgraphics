@@ -11,11 +11,10 @@ static bool sameRendering(CTextResource::STextResourceData first, CTextResource:
     firstResource.render();
     secondResource.render();
 
-    const auto FIRST  = firstResource.m_asset.cairoSurface;
-    const auto SECOND = secondResource.m_asset.cairoSurface;
+    const auto FIRST  = firstResource.m_asset.buffer;
+    const auto SECOND = secondResource.m_asset.buffer;
 
-    if (FIRST->status() != CAIRO_STATUS_SUCCESS || SECOND->status() != CAIRO_STATUS_SUCCESS || FIRST->size().x <= 0 || FIRST->size().y <= 0 || SECOND->size().x <= 0 ||
-        SECOND->size().y <= 0) {
+    if (!FIRST || !SECOND) {
         std::cerr << "Failed to render text for comparison\n";
         return false;
     }
@@ -23,7 +22,7 @@ static bool sameRendering(CTextResource::STextResourceData first, CTextResource:
     if (FIRST->size() != SECOND->size() || FIRST->stride() != SECOND->stride())
         return false;
 
-    return std::memcmp(FIRST->data(), SECOND->data(), FIRST->stride() * static_cast<size_t>(FIRST->size().y)) == 0;
+    return std::memcmp(FIRST->data().data(), SECOND->data().data(), FIRST->stride() * static_cast<size_t>(FIRST->size().y)) == 0;
 }
 
 int main() {

@@ -72,20 +72,19 @@ struct SError {
 };
 
 static std::optional<SError> errorOf(CImage& image, const Vector2D& size, bool sourceAlpha, bool keepsAlpha) {
-    if (!image.success() || image.cairoSurface()->size() != size) {
+    if (!image.success() || image.buffer()->size() != size) {
         std::println("couldn't load: {}", image.getError());
         return std::nullopt;
     }
 
-    auto surface = image.cairoSurface();
-    cairo_surface_flush(surface->cairo());
+    auto   buffer = image.buffer();
 
     SError error;
 
     for (size_t y = 0; y < size.y; ++y) {
         for (size_t x = 0; x < size.x; ++x) {
             const auto     EXPECTED = pixelAt(x, y, size, sourceAlpha);
-            const uint8_t* px       = surface->data() + (y * surface->stride()) + (x * 4);
+            const uint8_t* px       = buffer->data().data() + (y * buffer->stride()) + (x * 4);
 
             for (const int diff : {px[2] - EXPECTED.r, px[1] - EXPECTED.g, px[0] - EXPECTED.b, px[3] - (keepsAlpha ? EXPECTED.a : 0xFF)}) {
                 error.max = std::max(error.max, std::abs(diff));
@@ -153,6 +152,41 @@ static bool ownedSurfaceOutlivesImage(ePixelFormat format) {
     return PX[2] == EXPECTED.r && PX[1] == EXPECTED.g && PX[0] == EXPECTED.b && PX[3] == EXPECTED.a;
 }
 
+// borrowed pixels are shared with the caller and cairo, both ways
+static bool borrowedPixelsAreShared() {
+    std::vector<uint8_t> data(8 * 8 * 4);
+    CImage               image({.data = data, .size = {8, 8}});
+
+    if (!image.success() || image.buffer()->data().data() != data.data())
+        return false;
+
+    image.buffer()->data()[0] = 0xFF;
+    if (data[0] != 0xFF)
+        return false;
+
+    auto surface = image.cairoSurface();
+    if (surface->data() != data.data())
+        return false;
+
+    const auto CAIRO = cairo_create(surface->cairo());
+    cairo_set_source_rgba(CAIRO, 1, 0, 0, 1);
+    cairo_paint(CAIRO);
+    cairo_destroy(CAIRO);
+    cairo_surface_flush(surface->cairo());
+
+    return *reinterpret_cast<const uint32_t*>(&data[(8 * 4 * 7) + (7 * 4)]) == 0xFFFF0000;
+}
+
+static bool loadsPixelBuffer() {
+    auto buffer = CPixelBuffer::create({16, 8}, PIXEL_FORMAT_ABGR8888);
+    if (!buffer)
+        return false;
+
+    CImage image(*buffer);
+
+    return image.success() && image.buffer() == *buffer && image.encode(IMAGE_FORMAT_PNG).has_value();
+}
+
 int main(int argc, char** argv, char** envp) {
     int ret = 0;
 
@@ -193,6 +227,10 @@ int main(int argc, char** argv, char** envp) {
 
     EXPECT(ownedSurfaceOutlivesImage(PIXEL_FORMAT_ARGB8888), true);
     EXPECT(ownedSurfaceOutlivesImage(PIXEL_FORMAT_ABGR8888), true);
+
+    EXPECT(borrowedPixelsAreShared(), true);
+    EXPECT(loadsPixelBuffer(), true);
+    EXPECT(CImage(CSharedPointer<CPixelBuffer>{}).success(), false);
 
     return ret;
 }
