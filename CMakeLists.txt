@@ -123,6 +123,10 @@ if(HEIF_FOUND)
   target_link_libraries(hyprgraphics PkgConfig::HEIF)
 endif()
 
+# Bind our own calls to our own functions. Otherwise a host exporting a symbol
+# with the same name would interpose it.
+target_link_options(hyprgraphics PRIVATE -Wl,-Bsymbolic-functions)
+
 # tests
 add_custom_target(tests)
 
