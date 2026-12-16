@@ -67,6 +67,9 @@ void CAsyncResourceGatherer::asyncAssetSpinLock() {
         for (auto& r : requests) {
             r->render();
 
+            // set before waking awaiters, they may check it right after await() returns
+            r->m_ready = true;
+
             // the resource may finish before anyone awaits it, the flag keeps that from being lost
             {
                 std::lock_guard<std::mutex> lg(r->m_impl->awaitingMtx);
@@ -74,7 +77,6 @@ void CAsyncResourceGatherer::asyncAssetSpinLock() {
             }
 
             r->m_impl->awaitingCv.notify_all();
-            r->m_ready = true;
             r->m_events.finished.emit();
         }
     }
