@@ -1,4 +1,5 @@
-#include <cmath>
+#include <algorithm>
+#include <limits>
 #include <hyprgraphics/egl/Egl.hpp>
 #include <hyprutils/memory/Casts.hpp>
 #include <vector>
@@ -277,6 +278,9 @@ namespace Hyprgraphics::Egl {
     }
 
     int minStride(const SPixelFormat* const fmt, int32_t width) {
-        return std::ceil((width * fmt->bytesPerBlock) / pixelsPerBlock(fmt));
+        const auto ppb    = sc<int64_t>(pixelsPerBlock(fmt));
+        const auto stride = (sc<int64_t>(width) * fmt->bytesPerBlock + ppb - 1) / ppb;
+
+        return sc<int>(std::min<int64_t>(stride, std::numeric_limits<int>::max()));
     }
 }
