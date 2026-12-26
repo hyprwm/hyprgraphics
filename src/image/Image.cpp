@@ -55,9 +55,6 @@ static SPixelView encodableView(const SP<CCairoSurface>& surface, CPixelBuffer& 
 using EncodeFn = std::expected<void, std::string> (*)(const SPixelView&, const SImageEncodeOptions&, const EncodeSink&);
 
 static std::expected<EncodeFn, std::string> encoderFor(eImageFormat format) {
-    if (std::endian::native != std::endian::little)
-        return std::unexpected("saving is only supported on little endian");
-
     switch (format) {
         case IMAGE_FORMAT_PNG: return PNG::encode;
         case IMAGE_FORMAT_JPEG: return JPEG::encode;

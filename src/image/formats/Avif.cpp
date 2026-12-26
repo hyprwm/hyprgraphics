@@ -57,7 +57,7 @@ static std::expected<SP<CPixelBuffer>, std::string> loadFromContext(heif_context
     heif_image_release(img);
     heif_image_handle_release(handle);
 
-    return CPixelBuffer::create(std::move(rawData), {sc<double>(width), sc<double>(height)}, PIXEL_FORMAT_ARGB8888);
+    return CPixelBuffer::create(std::move(rawData), {sc<double>(width), sc<double>(height)}, PIXEL_FORMAT_NATIVE);
 }
 
 std::expected<SP<CPixelBuffer>, std::string> AVIF::decode(const std::string& path) {
@@ -111,7 +111,7 @@ static heif_error createHeifImage(const SPixelView& view, heif_image** image) {
     uint8_t* data   = heif_image_get_plane(*image, heif_channel_interleaved, &stride);
 
     for (size_t y = 0; y < view.height; ++y) {
-        unpackPixels(view, 0, y, {data + (y * stride), view.width * CHANNELS}, CHANNELS, CHANNEL_ORDER_RGB);
+        unpackPixels(view, 0, y, {data + (y * stride), view.width * CHANNELS}, CHANNELS, CHANNEL_ORDER_RGBA);
     }
 
     return ERR;

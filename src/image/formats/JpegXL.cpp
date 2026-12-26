@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
+#include <cstring>
 #include <jxl/decode_cxx.h>
 #include <jxl/encode_cxx.h>
 #include <jxl/resizable_parallel_runner_cxx.h>
@@ -43,7 +44,7 @@ std::expected<SP<CPixelBuffer>, std::string> JXL::decode(const std::string& path
     if (JXL_DEC_SUCCESS != JxlDecoderGetBasicInfo(dec.get(), &basicInfo))
         return std::unexpected("loading jxl: JxlDecoderGetBasicInfo failed");
 
-    auto pixels = CPixelBuffer::create({sc<double>(basicInfo.xsize), sc<double>(basicInfo.ysize)});
+    auto pixels = CPixelBuffer::create({sc<double>(basicInfo.xsize), sc<double>(basicInfo.ysize)}, PIXEL_FORMAT_NATIVE);
     if (!pixels)
         return std::unexpected("loading jxl: " + pixels.error());
 
@@ -52,7 +53,7 @@ std::expected<SP<CPixelBuffer>, std::string> JXL::decode(const std::string& path
     JxlPixelFormat format = {
         .num_channels = 4,
         .data_type    = JXL_TYPE_UINT8,
-        .endianness   = JXL_LITTLE_ENDIAN,
+        .endianness   = JXL_NATIVE_ENDIAN,
         .align        = (*pixels)->stride(),
     };
 
@@ -78,14 +79,18 @@ std::expected<SP<CPixelBuffer>, std::string> JXL::decode(const std::string& path
             }
         } else if (status == JXL_DEC_FULL_IMAGE) {
             for (size_t i = 0; i < OUTPUTSIZE - 2; i += format.num_channels) {
-                std::swap(DATA[i + 0], DATA[i + 2]);
+                // jxl always outputs data in byte order: R G B A
+                uint8_t r = DATA[i + 0], g = DATA[i + 1], b = DATA[i + 2], a = DATA[i + 3];
 
-                if (basicInfo.alpha_premultiplied)
-                    continue;
-
-                for (size_t c = 0; c < 3; ++c) {
-                    DATA[i + c] = (DATA[i + c] * DATA[i + 3] + 127) / 255;
+                // convert to PIXEL_FORMAT_NATIVE (0xAARRGGBB)
+                if (!basicInfo.alpha_premultiplied) {
+                    r = (r * a + 127) / 255;
+                    g = (g * a + 127) / 255;
+                    b = (b * a + 127) / 255;
                 }
+
+                const uint32_t PX = (sc<uint32_t>(a) << 24) | (sc<uint32_t>(r) << 16) | (sc<uint32_t>(g) << 8) | sc<uint32_t>(b);
+                std::memcpy(DATA + i, &PX, sizeof(PX));
             }
 
             return pixels;
@@ -125,7 +130,7 @@ class CTileSource {
         auto data = new uint8_t[*rowOffset * h];
 
         for (size_t i = 0; i < h; ++i) {
-            unpackPixels(m_view, x, y + i, {data + (i * *rowOffset), *rowOffset}, m_channels, CHANNEL_ORDER_RGB);
+            unpackPixels(m_view, x, y + i, {data + (i * *rowOffset), *rowOffset}, m_channels, CHANNEL_ORDER_RGBA);
         }
 
         return data;

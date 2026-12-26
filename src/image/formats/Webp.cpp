@@ -1,7 +1,9 @@
 #include "Webp.hpp"
 #include "../../helpers/Memory.hpp"
+#include "hyprgraphics/image/PixelBuffer.hpp"
 
 #include <bit>
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <webp/decode.h>
@@ -35,15 +37,11 @@ std::expected<SP<CPixelBuffer>, std::string> WEBP::decode(std::span<const uint8_
     const auto HEIGHT = config.input.height;
     const auto WIDTH  = config.input.width;
 
-    auto       pixels = CPixelBuffer::create({sc<double>(WIDTH), sc<double>(HEIGHT)});
+    auto       pixels = CPixelBuffer::create({sc<double>(WIDTH), sc<double>(HEIGHT)}, PIXEL_FORMAT_NATIVE);
     if (!pixels)
         return std::unexpected("loading webp: " + pixels.error());
 
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    config.output.colorspace = MODE_bgrA;
-#else
-    config.output.colorspace = MODE_Argb;
-#endif
+    config.output.colorspace = PIXEL_FORMAT_NATIVE == PIXEL_FORMAT_ARGB8888 ? MODE_bgrA : MODE_Argb;
 
     const auto STRIDE = (*pixels)->stride();
 
@@ -69,14 +67,16 @@ static int writeWebP(const uint8_t* data, size_t size, const WebPPicture* pictur
 
 // whether the pixels are already laid out as WebP's straight ARGB
 static bool isNativeARGB(const SPixelView& view) {
-    if (view.order != CHANNEL_ORDER_BGR)
+    if (view.order != CHANNEL_ORDER_NATIVE)
         return false;
+
+    const size_t A = (CHANNEL_ORDER_NATIVE == CHANNEL_ORDER_ARGB) ? 0 : 3;
 
     for (size_t y = 0; y < view.height; ++y) {
         const uint8_t* row = view.at(0, y);
 
         for (size_t x = 0; x < view.width; ++x) {
-            if (row[(x * BYTES_PER_PIXEL) + 3] != 0xFF)
+            if (row[(x * BYTES_PER_PIXEL) + A] != 0xFF)
                 return false;
         }
     }
@@ -122,7 +122,7 @@ std::expected<void, std::string> WEBP::encode(const SPixelView& view, const SIma
             return std::unexpected("saving webp: out of memory");
 
         for (size_t y = 0; y < view.height; ++y) {
-            unpackPixels(view, 0, y, {rc<uint8_t*>(picture.argb + (y * picture.argb_stride)), view.width * BYTES_PER_PIXEL}, 4, CHANNEL_ORDER_BGR);
+            unpackPixels(view, 0, y, {rc<uint8_t*>(picture.argb + (y * picture.argb_stride)), view.width * BYTES_PER_PIXEL}, 4, CHANNEL_ORDER_NATIVE);
         }
     }
 
@@ -138,10 +138,6 @@ CAnimDecoder::~CAnimDecoder() {
 }
 
 std::expected<UP<CAnimDecoder>, std::string> CAnimDecoder::create(std::span<const uint8_t> data) {
-    // libwebp has no ARGB output for animations, which is what cairo wants on big endian
-    if (std::endian::native != std::endian::little)
-        return std::unexpected("loading webp: animations are only supported on little endian");
-
     WebPAnimDecoderOptions options;
     if (!WebPAnimDecoderOptionsInit(&options))
         return std::unexpected("loading webp: WebPAnimDecoderOptionsInit failed");
@@ -204,7 +200,24 @@ std::expected<SP<CPixelBuffer>, std::string> CAnimDecoder::decode(size_t frame) 
         ++m_next;
     }
 
-    auto pixels = CPixelBuffer::create({m_canvas, m_canvas + (m_width * m_height * BYTES_PER_PIXEL)}, size(), PIXEL_FORMAT_ARGB8888);
+    std::expected<CSharedPointer<CPixelBuffer>, std::string> pixels;
+
+    // animation frames are decoded in MODE_bgrA which matches ARGB8888
+    if constexpr (PIXEL_FORMAT_NATIVE == PIXEL_FORMAT_ARGB8888) {
+        pixels = CPixelBuffer::create({m_canvas, m_canvas + (m_width * m_height * BYTES_PER_PIXEL)}, size(), PIXEL_FORMAT_ARGB8888);
+    } else {
+        std::vector<uint8_t> data(m_width * m_height * BYTES_PER_PIXEL);
+        const SPixelView VIEW {
+            .data = m_canvas,
+            .width = m_width,
+            .height = m_height,
+            .stride = m_width * BYTES_PER_PIXEL,
+            .order = CHANNEL_ORDER_BGRA,
+            .hasAlpha = true,
+        };
+        unpackPixels(VIEW, 0, 0, data, 4, CHANNEL_ORDER_NATIVE);
+        pixels = CPixelBuffer::create(std::move(data), size(), PIXEL_FORMAT_NATIVE);
+    }
 
     if (!pixels)
         return std::unexpected("decoding webp: " + pixels.error());

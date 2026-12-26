@@ -10,6 +10,7 @@
 #include <hyprgraphics/resource/AsyncResourceGatherer.hpp>
 #include <hyprgraphics/resource/resources/ImageResource.hpp>
 #include <hyprutils/memory/Atomic.hpp>
+#include "hyprgraphics/image/PixelBuffer.hpp"
 #include "shared.hpp"
 
 // still covers the deprecated cairo surfaces
@@ -79,8 +80,71 @@ static std::vector<uint8_t> getImageBuffer(const std::string& path) {
     return buffer;
 }
 
+namespace {
+    struct SPixel {
+        uint8_t r;
+        uint8_t g;
+        uint8_t b;
+        uint8_t a;
+
+        bool operator==(const SPixel&) const = default;
+    };
+
+    std::ostream &operator<<(std::ostream& out, const SPixel& px) {
+        return out << std::format("{{.r = 0x{:02X}, .g = 0x{:02X}, .b = 0x{:02X}, .a = 0x{:02X}}}", px.r, px.g, px.b, px.a);
+    }
+};
+
+static SPixel pixelAt(const CSharedPointer<CPixelBuffer>& buffer, size_t x, size_t y) {
+    const uint8_t *px = buffer->data().data() + (y * buffer->stride()) + (x * 4);
+
+    switch (buffer->format()) {
+        case PIXEL_FORMAT_ARGB8888:
+        case PIXEL_FORMAT_XRGB8888:
+            // B G R A
+            return {
+                .r = px[2],
+                .g = px[1],
+                .b = px[0],
+                .a = px[3],
+            };
+
+        case PIXEL_FORMAT_ABGR8888:
+        case PIXEL_FORMAT_XBGR8888:
+            // R G B A
+            return {
+                .r = px[0],
+                .g = px[1],
+                .b = px[2],
+                .a = px[3],
+            };
+
+        case PIXEL_FORMAT_RGBA8888:
+        case PIXEL_FORMAT_RGBX8888:
+            // A B G R
+            return {
+                .r = px[3],
+                .g = px[2],
+                .b = px[1],
+                .a = px[0],
+            };
+
+        case PIXEL_FORMAT_BGRA8888:
+        case PIXEL_FORMAT_BGRX8888:
+            // A R G B
+            return {
+                .r = px[1],
+                .g = px[2],
+                .b = px[3],
+                .a = px[0],
+            };
+    }
+
+    std::unreachable();
+}
+
 // the color of the top left pixel, ARGB
-static uint32_t svgColor(const std::optional<std::string>& stylesheet) {
+static SPixel svgColor(const std::optional<std::string>& stylesheet) {
     constexpr std::string_view SVG = R"(<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
     <style id="current-color-scheme">.ColorScheme-Text { color: #000000; }</style>
     <rect class="ColorScheme-Text" width="4" height="4" style="fill:currentColor"/>
@@ -90,15 +154,13 @@ static uint32_t svgColor(const std::optional<std::string>& stylesheet) {
 
     if (!image.success()) {
         std::println("Failed to load the svg: {}", image.getError());
-        return 0;
+        return { .r = 0, .g = 0, .b = 0, .a = 0 };
     }
 
-    return *reinterpret_cast<uint32_t*>(image.buffer()->data().data());
+    return pixelAt(image.buffer(), 0, 0);
 }
 
-static uint32_t pixelAt(const CSharedPointer<CPixelBuffer>& buffer, int x, int y) {
-    return *reinterpret_cast<const uint32_t*>(buffer->data().data() + (y * buffer->stride()) + (x * 4));
-}
+
 
 // hyprland.gif is 16x16, with 4 frames and 3 repeats:
 // 0: red, 50ms
@@ -107,13 +169,18 @@ static uint32_t pixelAt(const CSharedPointer<CPixelBuffer>& buffer, int x, int y
 // 3: transparent except for a white top right pixel from a local color map, 0ms which plays as 100ms
 // hyprland-animated.webp is the same, converted with gif2webp
 static int testAnimation(const std::string& path) {
-    int                ret = 0;
+    int              ret = 0;
 
-    constexpr uint32_t RED = 0xFFFF0000, GREEN = 0xFF00FF00, BLUE = 0xFF0000FF, YELLOW = 0xFFFFFF00, WHITE = 0xFFFFFFFF, CLEAR = 0;
+    constexpr SPixel RED    = {.r = 0xFF, .g = 0x00, .b = 0x00, .a = 0xFF};
+    constexpr SPixel GREEN  = {.r = 0x00, .g = 0xFF, .b = 0x00, .a = 0xFF};
+    constexpr SPixel BLUE   = {.r = 0x00, .g = 0x00, .b = 0xFF, .a = 0xFF};
+    constexpr SPixel YELLOW = {.r = 0xFF, .g = 0xFF, .b = 0x00, .a = 0xFF};
+    constexpr SPixel WHITE  = {.r = 0xFF, .g = 0xFF, .b = 0xFF, .a = 0xFF};
+    constexpr SPixel CLEAR  = {.r = 0x00, .g = 0x00, .b = 0x00, .a = 0x00};
 
     struct SExpectedFrame {
         std::chrono::milliseconds duration;
-        uint32_t                  topLeft, bottomRightTop, bottomRightBottom, topRight;
+        SPixel                    topLeft, bottomRightTop, bottomRightBottom, topRight;
     };
 
     const SExpectedFrame EXPECTED[] = {
@@ -227,8 +294,8 @@ int main(int argc, char** argv, char** envp) {
     auto svgBuffer = getImageBuffer("./resource/images/hyprland.svg");
     EXPECT(tryLoadImageFromBuffer(pngBuffer, Hyprgraphics::IMAGE_FORMAT_AUTO), true);
 
-    EXPECT(svgColor(std::nullopt), 0xFF000000);
-    EXPECT(svgColor(".ColorScheme-Text { color: #ff0000 !important; }"), 0xFFFF0000);
+    EXPECT(svgColor(std::nullopt), SPixel({ .r = 0x00, .g = 0x00, .b = 0x00, .a = 0xFF }));
+    EXPECT(svgColor(".ColorScheme-Text { color: #ff0000 !important; }"), SPixel({ .r = 0xFF, .g = 0x00, .b = 0x00, .a = 0xFF }));
 
     EXPECT(testAnimation("./resource/images/hyprland.gif"), 0);
     EXPECT(testAnimation("./resource/images/hyprland-animated.webp"), 0);

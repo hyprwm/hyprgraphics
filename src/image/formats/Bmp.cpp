@@ -12,8 +12,18 @@
 #include <cstring>
 #include <limits>
 #include <concepts>
+#include <bit>
 
 using namespace Hyprgraphics;
+
+// BMP header fields are little endian
+template <std::integral T>
+static void readLE(std::istream& file, T& value) {
+    file.read(reinterpret_cast<char*>(&value), sizeof(value));
+
+    if constexpr (std::endian::native == std::endian::big)
+        value = std::byteswap(value);
+}
 
 class BmpHeader {
   public:
@@ -43,25 +53,25 @@ class BmpHeader {
         if (format[0] != 66 || format[1] != 77)
             return "Unable to parse bitmap header: wrong bmp file type";
 
-        file.read(reinterpret_cast<char*>(&sizeOfFile), sizeof(sizeOfFile));
+        readLE(file, sizeOfFile);
 
         if (sizeOfFile != streamLength)
             return "Unable to parse bitmap header: wrong value of file size header";
 
-        file.read(reinterpret_cast<char*>(&reserved1), sizeof(reserved1));
-        file.read(reinterpret_cast<char*>(&reserved2), sizeof(reserved2));
-        file.read(reinterpret_cast<char*>(&dataOffset), sizeof(dataOffset));
-        file.read(reinterpret_cast<char*>(&sizeOfBitmapHeader), sizeof(sizeOfBitmapHeader));
-        file.read(reinterpret_cast<char*>(&width), sizeof(width));
-        file.read(reinterpret_cast<char*>(&height), sizeof(height));
-        file.read(reinterpret_cast<char*>(&numberOfColors), sizeof(numberOfColors));
-        file.read(reinterpret_cast<char*>(&numberOfBitPerPixel), sizeof(numberOfBitPerPixel));
-        file.read(reinterpret_cast<char*>(&compressionMethod), sizeof(compressionMethod));
-        file.read(reinterpret_cast<char*>(&imageSize), sizeof(imageSize));
-        file.read(reinterpret_cast<char*>(&horizontalResolutionPPM), sizeof(horizontalResolutionPPM));
-        file.read(reinterpret_cast<char*>(&verticalResolutionPPM), sizeof(verticalResolutionPPM));
-        file.read(reinterpret_cast<char*>(&numberOfCollors), sizeof(numberOfCollors));
-        file.read(reinterpret_cast<char*>(&numberOfImportantCollors), sizeof(numberOfImportantCollors));
+        readLE(file, reserved1);
+        readLE(file, reserved2);
+        readLE(file, dataOffset);
+        readLE(file, sizeOfBitmapHeader);
+        readLE(file, width);
+        readLE(file, height);
+        readLE(file, numberOfColors);
+        readLE(file, numberOfBitPerPixel);
+        readLE(file, compressionMethod);
+        readLE(file, imageSize);
+        readLE(file, horizontalResolutionPPM);
+        readLE(file, verticalResolutionPPM);
+        readLE(file, numberOfCollors);
+        readLE(file, numberOfImportantCollors);
 
         if (!imageSize)
             imageSize = sizeOfFile - dataOffset;
@@ -92,8 +102,10 @@ static bool readPixels(std::ifstream& stream, const BmpHeader& header, uint8_t* 
         uint8_t* dst = data + ((header.height - 1 - y) * stride);
 
         for (size_t x = 0; x < header.width; ++x) {
-            memcpy(dst + (x * 4), row.data() + (x * BYTES_PER_PIXEL), 3);
-            dst[(x * 4) + 3] = 0xFF;
+            // BMP pixels are B G R (X), convert into 0xAARRGGBB for PIXEL_ORDER_NATIVE
+            const uint8_t* px = row.data() + (x * BYTES_PER_PIXEL);
+            const uint32_t V  = 0xFF000000U | (sc<uint32_t>(px[2]) << 16) | (sc<uint32_t>(px[1]) << 8) | px[0];
+            memcpy(dst + (x * 4), &V, sizeof(V));
         }
     }
 
@@ -112,7 +124,7 @@ std::expected<SP<CPixelBuffer>, std::string> BMP::decode(const std::string& path
     if (bitmapHeader.numberOfBitPerPixel != 24 && bitmapHeader.numberOfBitPerPixel != 32)
         return std::unexpected("loading bmp: unsupported bmp stream");
 
-    auto pixels = CPixelBuffer::create({sc<double>(bitmapHeader.width), sc<double>(bitmapHeader.height)});
+    auto pixels = CPixelBuffer::create({sc<double>(bitmapHeader.width), sc<double>(bitmapHeader.height)}, PIXEL_FORMAT_NATIVE);
 
     if (!pixels)
         return std::unexpected("loading bmp: " + pixels.error());
@@ -164,7 +176,7 @@ std::expected<void, std::string> BMP::encode(const SPixelView& view, const SImag
     std::vector<uint8_t> row(ROW_SIZE);
 
     for (size_t y = view.height; y-- > 0;) {
-        unpackPixels(view, 0, y, std::span{row}.first(view.width * 3), 3, CHANNEL_ORDER_BGR);
+        unpackPixels(view, 0, y, std::span{row}.first(view.width * 3), 3, CHANNEL_ORDER_BGRA);
 
         if (!sink(row))
             return std::unexpected("saving bmp: failed to write");

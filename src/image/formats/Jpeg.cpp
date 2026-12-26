@@ -144,7 +144,22 @@ static bool compressJPEG(SCompressState& state, const SPixelView& view, int qual
     cinfo.image_width      = view.width;
     cinfo.image_height     = view.height;
     cinfo.input_components = BYTES_PER_PIXEL;
-    cinfo.in_color_space   = view.order == CHANNEL_ORDER_BGR ? JCS_EXT_BGRX : JCS_EXT_RGBX;
+
+    // where the X byte sits is part of the view's layout
+    switch (view.order) {
+        case CHANNEL_ORDER_ARGB:
+            cinfo.in_color_space = JCS_EXT_XRGB;
+            break;
+        case CHANNEL_ORDER_ABGR:
+            cinfo.in_color_space = JCS_EXT_XBGR;
+            break;
+        case CHANNEL_ORDER_RGBA:
+            cinfo.in_color_space = JCS_EXT_RGBX;
+            break;
+        case CHANNEL_ORDER_BGRA:
+            cinfo.in_color_space = JCS_EXT_BGRX;
+            break;
+    }
 
     jpeg_set_defaults(&cinfo);
     jpeg_set_quality(&cinfo, quality, TRUE);

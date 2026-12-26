@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <optional>
 #include <print>
@@ -19,6 +20,55 @@ using namespace Hyprutils::Math;
 
 struct SPixel {
     uint8_t r = 0, g = 0, b = 0, a = 0;
+};
+
+struct SChannelIndex {
+    size_t r = 0, g = 0, b = 0, a = 0;
+
+    static constexpr SChannelIndex forFormat(ePixelFormat format) {
+        switch (format) {
+            case PIXEL_FORMAT_ARGB8888:
+            case PIXEL_FORMAT_XRGB8888:
+                // B G R A
+                return {
+                    .r = 2,
+                    .g = 1,
+                    .b = 0,
+                    .a = 3,
+                };
+
+            case PIXEL_FORMAT_ABGR8888:
+            case PIXEL_FORMAT_XBGR8888:
+                // R G B A
+                return {
+                    .r = 0,
+                    .g = 1,
+                    .b = 2,
+                    .a = 3,
+                };
+
+            case PIXEL_FORMAT_RGBA8888:
+            case PIXEL_FORMAT_RGBX8888:
+                // A B G R
+                return {
+                    .r = 3,
+                    .g = 2,
+                    .b = 1,
+                    .a = 0,
+                };
+
+            case PIXEL_FORMAT_BGRA8888:
+            case PIXEL_FORMAT_BGRX8888:
+                // A R G B
+                return {
+                    .r = 1,
+                    .g = 2,
+                    .b = 3,
+                    .a = 0,
+                };
+        }
+        std::unreachable();
+    }
 };
 
 struct SFormat {
@@ -49,9 +99,29 @@ static SPixel pixelAt(size_t x, size_t y, const Vector2D& size, bool alpha) {
     return {sc<uint8_t>(X * A), sc<uint8_t>(Y * A), sc<uint8_t>((1.0 - X) * A), sc<uint8_t>(A)};
 }
 
+// cairo ARGB32 is a native endian uint32
+static SPixel surfacePixelAt(const CSharedPointer<CCairoSurface> &surface, size_t x, size_t y) {
+    uint8_t* px = surface->data() + (y * surface->stride()) + (x * 4);
+    uint32_t v = 0;
+    std::memcpy(&v, px, sizeof(v));
+    return {sc<uint8_t>(v >> 16), sc<uint8_t>(v >> 8), sc<uint8_t>(v), sc<uint8_t>(v >> 24)};
+}
+
+static SPixel bufferPixelAt(const CSharedPointer<CPixelBuffer>& buffer, size_t x, size_t y) {
+    const uint8_t *px = buffer->data().data() + (y * buffer->stride()) + (x * 4);
+
+    const auto IDX = SChannelIndex::forFormat(buffer->format());
+    return {
+        .r = px[IDX.r],
+        .g = px[IDX.g],
+        .b = px[IDX.b],
+        .a = px[IDX.a],
+    };
+}
+
 static std::vector<uint8_t> makePixels(const Vector2D& size, size_t stride, ePixelFormat format) {
     const bool           ALPHA = formatHasAlpha(format);
-    const bool           BGR   = format == PIXEL_FORMAT_ARGB8888 || format == PIXEL_FORMAT_XRGB8888;
+    const SChannelIndex  IDX   = SChannelIndex::forFormat(format);
     std::vector<uint8_t> data(stride * sc<size_t>(size.y), 0xAB);
 
     for (size_t y = 0; y < size.y; ++y) {
@@ -59,10 +129,10 @@ static std::vector<uint8_t> makePixels(const Vector2D& size, size_t stride, ePix
             const auto PIXEL = pixelAt(x, y, size, ALPHA);
             uint8_t*   dst   = data.data() + (y * stride) + (x * 4);
 
-            dst[BGR ? 2 : 0] = PIXEL.r;
-            dst[1]           = PIXEL.g;
-            dst[BGR ? 0 : 2] = PIXEL.b;
-            dst[3]           = ALPHA ? PIXEL.a : sc<uint8_t>(x * 7); // junk
+            dst[IDX.r] = PIXEL.r;
+            dst[IDX.g] = PIXEL.g;
+            dst[IDX.b] = PIXEL.b;
+            dst[IDX.a] = ALPHA ? PIXEL.a : sc<uint8_t>(x * 7); // junk
         }
     }
 
@@ -87,9 +157,9 @@ static std::optional<SError> errorOf(CImage& image, const Vector2D& size, bool s
     for (size_t y = 0; y < size.y; ++y) {
         for (size_t x = 0; x < size.x; ++x) {
             const auto     EXPECTED = pixelAt(x, y, size, sourceAlpha);
-            const uint8_t* px       = buffer->data().data() + (y * buffer->stride()) + (x * 4);
+            const auto     PX       = bufferPixelAt(buffer, x, y);
 
-            for (const int diff : {px[2] - EXPECTED.r, px[1] - EXPECTED.g, px[0] - EXPECTED.b, px[3] - (keepsAlpha ? EXPECTED.a : 0xFF)}) {
+            for (const int diff : {PX.r - EXPECTED.r, PX.g - EXPECTED.g, PX.b - EXPECTED.b, PX.a - (keepsAlpha ? EXPECTED.a : 0xFF)}) {
                 error.max = std::max(error.max, std::abs(diff));
                 error.mean += std::abs(diff) / (size.x * size.y * 4);
             }
@@ -151,8 +221,8 @@ static bool ownedSurfaceOutlivesImage(ePixelFormat format) {
         return false;
 
     const auto EXPECTED = pixelAt(15, 15, SIZE, true);
-    const auto PX       = surface->data() + (15 * surface->stride()) + (15 * 4);
-    return PX[2] == EXPECTED.r && PX[1] == EXPECTED.g && PX[0] == EXPECTED.b && PX[3] == EXPECTED.a;
+    const auto PX       = surfacePixelAt(surface, 15, 15);
+    return PX.r == EXPECTED.r && PX.g == EXPECTED.g && PX.b == EXPECTED.b && PX.a == EXPECTED.a;
 }
 
 // borrowed pixels are shared with the caller and cairo, both ways
