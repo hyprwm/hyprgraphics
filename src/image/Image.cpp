@@ -88,8 +88,16 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
 
     std::expected<SP<CPixelBuffer>, std::string> PIXELS;
 
+    mime = mimeOf(FORMAT);
+
     switch (FORMAT) {
         case IMAGE_FORMAT_PNG: PIXELS = PNG::decode(data); break;
+        case IMAGE_FORMAT_JPEG: PIXELS = JPEG::decode(data); break;
+#ifdef JXL_FOUND
+        case IMAGE_FORMAT_JXL: PIXELS = JXL::decode(data); break;
+#else
+        case IMAGE_FORMAT_JXL: lastError = "hyprgraphics compiled without JXL support"; return;
+#endif
 #ifdef HEIF_FOUND
         case IMAGE_FORMAT_AVIF: PIXELS = AVIF::decode(data); break;
 #else
@@ -98,10 +106,14 @@ Hyprgraphics::CImage::CImage(std::span<const uint8_t> data, eImageFormat format,
         case IMAGE_FORMAT_SVG: PIXELS = SVG::decode(data, size, additionalData.svgStylesheet); break;
         case IMAGE_FORMAT_WEBP:
         case IMAGE_FORMAT_GIF: PIXELS = loadAnimated(data, FORMAT); break;
-        default: lastError = "Currently only PNG, AVIF, SVG, WEBP and GIF images are supported for embedding"; return;
+        default: lastError = "Currently only PNG, JPEG, JXL, AVIF, SVG, WEBP and GIF images are supported for embedding"; return;
     }
 
     loadPixels(PIXELS);
+
+    // decoded as opaque ARGB8888
+    if (FORMAT == IMAGE_FORMAT_JPEG)
+        imageHasAlpha = false;
 }
 
 Hyprgraphics::CImage::CImage(const std::string& path, const Vector2D& size, const SImageAdditionalData& additionalData) : filepath(path), m_svgSize(size) {

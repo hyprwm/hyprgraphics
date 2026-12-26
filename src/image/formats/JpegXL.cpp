@@ -22,6 +22,11 @@ std::expected<SP<CPixelBuffer>, std::string> JXL::decode(const std::string& path
     file.seekg(0);
     file.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
 
+    return decode(bytes);
+}
+
+std::expected<SP<CPixelBuffer>, std::string> JXL::decode(const std::span<const uint8_t> bytes) {
+
     JxlSignature signature = JxlSignatureCheck(bytes.data(), bytes.size());
     if (signature != JXL_SIG_CODESTREAM && signature != JXL_SIG_CONTAINER)
         return std::unexpected("loading jxl: not jxl");
