@@ -25,19 +25,22 @@ std::expected<SP<CPixelBuffer>, std::string> JPEG::decode(const std::string& pat
     if (!std::filesystem::exists(path))
         return std::unexpected("loading jpeg: file doesn't exist");
 
-    if (__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__)
-        return std::unexpected("loading jpeg: cannot load on big endian");
-
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     file.exceptions(std::ifstream::failbit | std::ifstream::badbit | std::ifstream::eofbit);
     std::vector<uint8_t> bytes(file.tellg());
     file.seekg(0);
     file.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
 
-    if (bytes[0] != 0xFF || bytes[1] != 0xD8)
-        return std::unexpected("loading jpeg: invalid magic bytes");
+    return decode(bytes);
+}
 
-    // now the JPEG is in the memory
+std::expected<SP<CPixelBuffer>, std::string> JPEG::decode(const std::span<const uint8_t> bytes) {
+
+    if (__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__)
+        return std::unexpected("loading jpeg: cannot load on big endian");
+
+    if (bytes.size() < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8)
+        return std::unexpected("loading jpeg: invalid magic bytes");
 
     jpeg_decompress_struct decompressStruct = {};
     jpeg_error_mgr         errorManager     = {};

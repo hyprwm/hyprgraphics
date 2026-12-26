@@ -219,6 +219,15 @@ int main(int argc, char** argv, char** envp) {
     auto pngBuffer = getImageBuffer("./resource/images/hyprland.png");
     EXPECT(tryLoadImageFromBuffer(pngBuffer, Hyprgraphics::IMAGE_FORMAT_AUTO), true);
 
+    auto jpegBuffer = getImageBuffer("./resource/images/hyprland.jpg");
+    EXPECT(tryLoadImageFromBuffer(jpegBuffer, Hyprgraphics::IMAGE_FORMAT_AUTO), true);
+    EXPECT(CImage(std::span{jpegBuffer}.first(1), IMAGE_FORMAT_JPEG).success(), false);
+
+#ifdef JXL_FOUND
+    auto jxlBuffer = getImageBuffer("./resource/images/hyprland.jxl");
+    EXPECT(tryLoadImageFromBuffer(jxlBuffer, Hyprgraphics::IMAGE_FORMAT_AUTO), true);
+#endif
+
 #ifdef HEIF_FOUND
     auto avifBuffer = getImageBuffer("./resource/images/hyprland.avif");
     EXPECT(tryLoadImageFromBuffer(avifBuffer, Hyprgraphics::IMAGE_FORMAT_AVIF), true);
