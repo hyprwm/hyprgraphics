@@ -73,7 +73,8 @@ void CTextResource::render() {
             pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
         if (m_data.maxSize->x >= 0)
             pango_layout_set_width(layout, std::min(logical.width * PANGO_SCALE, sc<int>(m_data.maxSize->x * PANGO_SCALE)));
-        if (m_data.maxSize->y >= 0)
+        // it's where to ellipsize, without that lines past it would only be missing
+        if (m_data.ellipsize && m_data.maxSize->y >= 0)
             pango_layout_set_height(layout, std::min(logical.height * PANGO_SCALE, sc<int>(m_data.maxSize->y * PANGO_SCALE)));
         if (m_data.wrap)
             pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
