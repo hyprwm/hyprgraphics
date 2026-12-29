@@ -4,6 +4,7 @@
 #include "shared.hpp"
 
 using namespace Hyprgraphics;
+using namespace Hyprutils::Math;
 
 static bool sameRendering(CTextResource::STextResourceData first, CTextResource::STextResourceData second) {
     CTextResource firstResource(std::move(first));
@@ -56,6 +57,14 @@ int main() {
     EXPECT(sameRendering({.font = "Sans Oblique", .weight = 400}, OBLIQUE), true);
     EXPECT(sameRendering({.font = "Sans Oblique", .italic = false}, PLAIN), true);
     EXPECT(sameRendering({.font = "Sans Oblique", .italic = true}, ITALIC), true);
+
+    // there's place for all the lines it wraps to, not only for as many as it has unwrapped
+    const std::string PARAGRAPHS = "A first paragraph that is long enough to wrap\nsecond\nthird";
+    EXPECT(sameRendering({.text = PARAGRAPHS, .maxSize = Vector2D{150, 1000}}, {.text = PARAGRAPHS, .maxSize = Vector2D{150, -1}}), true);
+
+    // while what's ellipsized doesn't get more lines from a taller box
+    const std::string LONG = "A title that is too long";
+    EXPECT(sameRendering({.text = LONG, .maxSize = Vector2D{100, 1000}, .ellipsize = true}, {.text = LONG, .maxSize = Vector2D{100, 1}, .ellipsize = true}), true);
 
     return ret;
 }
