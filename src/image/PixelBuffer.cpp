@@ -39,9 +39,6 @@ std::expected<SP<CPixelBuffer>, std::string> Hyprgraphics::CPixelBuffer::borrow(
 std::expected<SP<CPixelBuffer>, std::string> Hyprgraphics::CPixelBuffer::fromView(const SPixelBufferView& view) {
     constexpr double MAX_SIZE = INT_MAX / BYTES_PER_PIXEL;
 
-    if (std::endian::native != std::endian::little)
-        return std::unexpected("pixel buffers are only supported on little endian");
-
     if (!(view.size.x >= 1 && view.size.y >= 1 && view.size.x <= MAX_SIZE && view.size.y <= MAX_SIZE))
         return std::unexpected("invalid pixel buffer size");
 

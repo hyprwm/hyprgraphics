@@ -198,8 +198,9 @@ std::expected<void, std::string> CDecoder::draw(size_t frame) {
 
                 const auto& COLOR = MAP->Colors[INDEX];
 
-                // ARGB8888 on little endian, and these are opaque, so premultiplying is a no-op
-                m_canvas[(Y * m_width) + x] = 0xFF000000 | (COLOR.Red << 16) | (COLOR.Green << 8) | COLOR.Blue;
+                // 0xAARRGGBB
+                uint32_t px = 0xFF000000 | (sc<uint32_t>(COLOR.Red) << 16) | (sc<uint32_t>(COLOR.Green) << 8) | sc<uint32_t>(COLOR.Blue);
+                m_canvas[(Y * m_width) + x] = px;
             }
         }
     }
@@ -253,7 +254,7 @@ std::expected<SP<Hyprgraphics::CPixelBuffer>, std::string> CDecoder::decode(size
     std::vector<uint8_t> bytes(m_canvas.size() * sizeof(uint32_t));
     std::memcpy(bytes.data(), m_canvas.data(), bytes.size());
 
-    auto pixels = Hyprgraphics::CPixelBuffer::create(std::move(bytes), size(), Hyprgraphics::PIXEL_FORMAT_ARGB8888);
+    auto pixels = Hyprgraphics::CPixelBuffer::create(std::move(bytes), size(), Hyprgraphics::PIXEL_FORMAT_NATIVE);
 
     if (!pixels)
         return std::unexpected("decoding gif: " + pixels.error());

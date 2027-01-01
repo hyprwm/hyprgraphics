@@ -1,6 +1,7 @@
 #include "Png.hpp"
 #include "../../helpers/Memory.hpp"
 #include <cstddef>
+#include <algorithm>
 #include <vector>
 #include <filesystem>
 #include <cstdint>
@@ -120,7 +121,7 @@ static std::expected<SP<CPixelBuffer>, std::string> loadPNG(png_structp png, png
         *(uint32_t*)&rawData[i] = (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    return CPixelBuffer::create(std::move(rawData), {sc<double>(W), sc<double>(H)}, PIXEL_FORMAT_ARGB8888);
+    return CPixelBuffer::create(std::move(rawData), {sc<double>(W), sc<double>(H)}, PIXEL_FORMAT_NATIVE);
 }
 
 struct SWriteState {
@@ -155,15 +156,15 @@ static bool writePNG(SWriteState& state) {
     png_write_info(state.png, state.info);
 
     if (!VIEW.hasAlpha) {
-        png_set_filler(state.png, 0, PNG_FILLER_AFTER);
+        png_set_filler(state.png, 0, VIEW.order == CHANNEL_ORDER_ARGB || VIEW.order == CHANNEL_ORDER_ABGR ? PNG_FILLER_BEFORE : PNG_FILLER_AFTER);
 
-        if (VIEW.order == CHANNEL_ORDER_BGR)
+        if (VIEW.order == CHANNEL_ORDER_BGRA || VIEW.order == CHANNEL_ORDER_ABGR)
             png_set_bgr(state.png);
     }
 
     for (size_t y = 0; y < VIEW.height; ++y) {
         if (VIEW.hasAlpha) {
-            unpackPixels(VIEW, 0, y, state.row, 4, CHANNEL_ORDER_RGB);
+            unpackPixels(VIEW, 0, y, state.row, 4, CHANNEL_ORDER_RGBA);
             png_write_row(state.png, state.row.data());
         } else
             png_write_row(state.png, VIEW.at(0, y));
