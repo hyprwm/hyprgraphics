@@ -1,18 +1,97 @@
 #include "Jpeg.hpp"
 #include "../../helpers/Memory.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <vector>
 #include <csetjmp>
 #include <jerror.h>
+#include <lcms2.h>
 #include <hyprutils/utils/ScopeGuard.hpp>
 
 using namespace Hyprgraphics;
 using namespace Hyprutils::Utils;
+
+static std::vector<uint8_t> readICCProfile(jpeg_decompress_struct& cinfo) {
+    constexpr std::array<uint8_t, 12> ICC_SIGNATURE = {'I', 'C', 'C', '_', 'P', 'R', 'O', 'F', 'I', 'L', 'E', '\0'};
+    std::array<const jpeg_marker_struct*, 256> chunks{};
+    uint8_t totalChunks = 0;
+
+    for (auto marker = cinfo.marker_list; marker; marker = marker->next) {
+        if (marker->marker != JPEG_APP0 + 2 || marker->data_length < ICC_SIGNATURE.size() + 2 ||
+            !std::equal(ICC_SIGNATURE.begin(), ICC_SIGNATURE.end(), marker->data))
+            continue;
+
+        const auto sequence = marker->data[ICC_SIGNATURE.size()];
+        const auto total = marker->data[ICC_SIGNATURE.size() + 1];
+        if (sequence == 0 || total == 0 || sequence > total || (totalChunks && totalChunks != total))
+            return {};
+
+        totalChunks = total;
+        if (chunks[sequence - 1])
+            return {};
+        chunks[sequence - 1] = marker;
+    }
+
+    if (!totalChunks)
+        return {};
+
+    size_t profileSize = 0;
+    for (size_t i = 0; i < totalChunks; ++i) {
+        if (!chunks[i])
+            return {};
+        profileSize += chunks[i]->data_length - ICC_SIGNATURE.size() - 2;
+    }
+
+    std::vector<uint8_t> profile;
+    profile.reserve(profileSize);
+    for (size_t i = 0; i < totalChunks; ++i) {
+        const auto* marker = chunks[i];
+        const auto  dataOffset = ICC_SIGNATURE.size() + 2;
+        profile.insert(profile.end(), marker->data + dataOffset, marker->data + marker->data_length);
+    }
+
+    return profile;
+}
+
+static void convertToSRGB(jpeg_decompress_struct& cinfo, CPixelBuffer& pixels) {
+    const auto ICC = readICCProfile(cinfo);
+    if (ICC.empty() || ICC.size() > std::numeric_limits<cmsUInt32Number>::max())
+        return;
+
+    cmsHPROFILE sourceProfile = cmsOpenProfileFromMem(ICC.data(), static_cast<cmsUInt32Number>(ICC.size()));
+    if (!sourceProfile)
+        return;
+
+    cmsHPROFILE destinationProfile = cmsCreate_sRGBProfile();
+    if (!destinationProfile) {
+        cmsCloseProfile(sourceProfile);
+        return;
+    }
+
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    constexpr cmsUInt32Number PIXEL_FORMAT = TYPE_BGRA_8;
+#else
+    constexpr cmsUInt32Number PIXEL_FORMAT = TYPE_ARGB_8;
+#endif
+    // LCMS's optimized pipeline inaccurately maps XYB ICC LUT profiles, so retain the full transform.
+    cmsHTRANSFORM transform = cmsCreateTransform(sourceProfile, PIXEL_FORMAT, destinationProfile, PIXEL_FORMAT, INTENT_PERCEPTUAL, cmsFLAGS_COPY_ALPHA | cmsFLAGS_NOOPTIMIZE);
+    if (transform) {
+        auto* data = pixels.data().data();
+        const auto stride = pixels.stride();
+        for (JDIMENSION y = 0; y < cinfo.output_height; ++y)
+            cmsDoTransform(transform, data + static_cast<size_t>(y) * stride, data + static_cast<size_t>(y) * stride, cinfo.output_width);
+        cmsDeleteTransform(transform);
+    }
+
+    cmsCloseProfile(destinationProfile);
+    cmsCloseProfile(sourceProfile);
+}
 
 // TODO: TurboJPEG C API and get rid of this
 jmp_buf     bailoutBuf = {};
@@ -53,6 +132,7 @@ std::expected<SP<CPixelBuffer>, std::string> JPEG::decode(const std::span<const 
 
     jpeg_create_decompress(&decompressStruct);
     jpeg_mem_src(&decompressStruct, bytes.data(), bytes.size());
+    jpeg_save_markers(&decompressStruct, JPEG_APP0 + 2, 0xFFFF);
     jpeg_read_header(&decompressStruct, true);
 
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -80,6 +160,7 @@ std::expected<SP<CPixelBuffer>, std::string> JPEG::decode(const std::span<const 
         jpeg_read_scanlines(&decompressStruct, &rowRead, 1);
     }
 
+    convertToSRGB(decompressStruct, **pixels);
     jpeg_finish_decompress(&decompressStruct);
     jpeg_destroy_decompress(&decompressStruct);
 
